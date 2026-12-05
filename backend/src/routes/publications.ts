@@ -255,7 +255,13 @@ router.put("/:id/versions/:versionId", authenticate, requirePublikasi,
       if (current.number > 1 && !String(next.changeSummary || "").trim())
         return res.status(422).json({ message: "Ringkasan perubahan wajib untuk versi berikutnya", fields: { changeSummary: "Ringkasan perubahan wajib" } });
       const staged = pub.draftData && typeof pub.draftData === "object" ? pub.draftData as Record<string, any> : {};
-      const proposed = { ...pub, ...staged, hasCurrentVersion: true };
+      // The version publish request carries the summary currently visible in
+      // the CMS form. Prefer it over the saved value/draft so the validation
+      // checks the editor's latest input rather than stale publication data.
+      const stagedUpdates = req.body.excerpt !== undefined
+        ? { ...staged, excerpt: req.body.excerpt || null }
+        : staged;
+      const proposed = { ...pub, ...stagedUpdates, hasCurrentVersion: true };
       const errors = publicationValidation(proposed.format, proposed);
       if (Object.keys(errors).length) return res.status(422).json({ message: "Lengkapi metadata sebelum terbit", fields: errors });
       const published = await prisma.$transaction(async tx => {
@@ -263,7 +269,7 @@ router.put("/:id/versions/:versionId", authenticate, requirePublikasi,
         await tx.publicationVersion.updateMany({ where: { publicationId: pub.id, isCurrent: true }, data: { isCurrent: false } });
         const version = await tx.publicationVersion.update({ where: { id: current.id }, data: { ...next, isPublished: true, isCurrent: true } });
         await tx.publication.update({ where: { id: pub.id }, data: {
-          ...staged, status: "PUBLISHED", draftData: Prisma.DbNull,
+          ...stagedUpdates, status: "PUBLISHED", draftData: Prisma.DbNull,
           publishedAt: pub.publishedAt || new Date(), coverImage: next.coverImage, pdfUrl: next.pdfUrl,
         } });
         return version;

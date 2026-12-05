@@ -161,7 +161,12 @@ export default function PublicationForm({ type, id, basePath, initialFormat }: {
   const versionPayload = (versionId: string, publish: boolean) => {
     const edit = versionEdits[versionId] || {};
     const fd = new FormData();
-    if (publish) fd.append("publish", "true");
+    if (publish) {
+      fd.append("publish", "true");
+      // The version endpoint also validates publication metadata. Include the
+      // current card summary so edits visible in this form are not lost.
+      fd.append("excerpt", form.excerpt);
+    }
     if (edit.date) fd.append("versionDate", edit.date);
     if (edit.summary !== undefined) fd.append("changeSummary", edit.summary);
     if (edit.cover) fd.append("cover", edit.cover);
