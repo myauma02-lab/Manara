@@ -1,0 +1,87 @@
+name: Deploy Manara to VPS
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "backend/**"
+      - "frontend/**"
+      - "scripts/deploy-vps.sh"
+      - ".github/workflows/deploy-vps.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: manara-production-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: ${{ vars.MANARA_DEPLOY_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Validate SSH settings
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_PORT: ${{ secrets.VPS_PORT }}
+          VPS_SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          [[ "$VPS_HOST" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "VPS_HOST kosong atau formatnya tidak valid"; exit 1; }
+          [[ "$VPS_USER" =~ ^[A-Za-z_][A-Za-z0-9_-]*$ ]] || { echo "VPS_USER kosong atau formatnya tidak valid"; exit 1; }
+          [[ "$VPS_PORT" =~ ^[0-9]{1,5}$ ]] && (( VPS_PORT > 0 && VPS_PORT < 65536 )) || { echo "VPS_PORT tidak valid"; exit 1; }
+          [[ -n "$VPS_SSH_PRIVATE_KEY" ]] || { echo "VPS_SSH_PRIVATE_KEY belum diisi"; exit 1; }
+          [[ -n "$VPS_KNOWN_HOSTS" ]] || { echo "VPS_KNOWN_HOSTS belum diisi"; exit 1; }
+
+      - name: Prepare verified SSH connection
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_PORT: ${{ secrets.VPS_PORT }}
+          VPS_SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          key_file="$RUNNER_TEMP/manara-vps-deploy-key"
+          known_hosts_file="$RUNNER_TEMP/manara-vps-known-hosts"
+          umask 077
+          printf '%s\n' "$VPS_SSH_PRIVATE_KEY" > "$key_file"
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$known_hosts_file"
+          chmod 600 "$key_file" "$known_hosts_file"
+          ssh-keygen -y -f "$key_file" >/dev/null
+          lookup_host="$VPS_HOST"
+          if [[ "$VPS_PORT" != "22" ]]; then lookup_host="[$VPS_HOST]:$VPS_PORT"; fi
+          ssh-keygen -F "$lookup_host" -f "$known_hosts_file" >/dev/null || {
+            echo "VPS_KNOWN_HOSTS tidak memuat host dan port yang dikonfigurasi"; exit 1;
+          }
+          echo "MANARA_SSH_KEY_FILE=$key_file" >> "$GITHUB_ENV"
+          echo "MANARA_KNOWN_HOSTS_FILE=$known_hosts_file" >> "$GITHUB_ENV"
+
+      - name: Build and update application containers
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_PORT: ${{ secrets.VPS_PORT }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Commit deployment tidak valid"; exit 1; }
+          remote_command="cd /home/manara/Manara && git fetch origin main && git show '${GITHUB_SHA}:scripts/deploy-vps.sh' | bash -s -- '${GITHUB_SHA}'"
+          ssh -T \
+            -i "$MANARA_SSH_KEY_FILE" \
+            -p "$VPS_PORT" \
+            -o BatchMode=yes \
+            -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$MANARA_KNOWN_HOSTS_FILE" \
+            -o ConnectTimeout=20 \
+            -o ServerAliveInterval=30 \
+            -o ServerAliveCountMax=180 \
+            "$VPS_USER@$VPS_HOST" \
+            "set -euo pipefail; $remote_command"
