@@ -398,6 +398,28 @@ router.put("/:id/versions/:versionId", authenticate, requirePublikasi,
     }
   });
 
+// Delete only an unpublished Working Paper version, never its published history.
+router.delete("/:id/versions/:versionId/draft", authenticate, requirePublikasi, async (req: any, res) => {
+  try {
+    await prisma.$transaction(async tx => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${req.params.id}))`;
+      const pub = await tx.publication.findUnique({ where: { id: req.params.id } });
+      const version = await tx.publicationVersion.findUnique({ where: { id: req.params.versionId } });
+      if (!pub || pub.format !== "WORKING_PAPER" || !version || version.publicationId !== pub.id)
+        throw new PublicationRequestError("Versi tidak ditemukan", 404);
+      if (req.user.role === "PUBLIKASI_WRITER" && pub.authorId !== req.user.id)
+        throw new PublicationRequestError("Kamu tidak punya akses untuk menghapus versi ini", 403);
+      if (version.isPublished || version.isCurrent)
+        throw new PublicationRequestError("Versi yang sudah terbit atau ditetapkan sebagai versi terkini tidak dapat dihapus", 409);
+      await tx.publicationVersion.delete({ where: { id: version.id } });
+    });
+    return res.json({ success: true, message: "Draf versi dihapus" });
+  } catch (err: any) {
+    if (err instanceof PublicationRequestError) return res.status(err.statusCode).json({ message: err.message });
+    return res.status(500).json({ message: "Draf versi tidak dapat dihapus" });
+  }
+});
+
 // ── POST /api/publications/submit ── (siapa pun yang login, langsung masuk antrian REVIEW)
 router.post("/submit",
   authenticate,
@@ -753,6 +775,50 @@ router.put("/:id",
   }
 );
 
+
+// A separate draft-only endpoint prevents stale CMS state from deleting a
+// publication that another editor has already published.
+router.delete("/:id/draft", authenticate, requirePublikasi, async (req: any, res) => {
+  try {
+    await prisma.$transaction(async tx => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${req.params.id}))`;
+      const pub = await tx.publication.findUnique({ where: { id: req.params.id } });
+      if (!pub) throw new PublicationRequestError("Publikasi tidak ditemukan", 404);
+      if (req.user.role === "PUBLIKASI_WRITER" && pub.authorId !== req.user.id)
+        throw new PublicationRequestError("Kamu tidak punya akses untuk menghapus publikasi ini", 403);
+      if (pub.status !== "DRAFT")
+        throw new PublicationRequestError("Hanya publikasi berstatus DRAFT yang dapat dihapus melalui fitur ini", 409);
+      const publishedVersion = await tx.publicationVersion.findFirst({ where: { publicationId: pub.id, OR: [{ isPublished: true }, { isCurrent: true }] }, select: { id: true } });
+      if (publishedVersion)
+        throw new PublicationRequestError("Publikasi memiliki riwayat versi terbit atau terkini dan tidak dapat dihapus sebagai draf", 409);
+      // The database cascades to the draft's tags and versions. Do not remove
+      // media from Cloudinary: file URLs can be shared with other records.
+      await tx.publication.delete({ where: { id: pub.id } });
+    });
+    return res.json({ success: true, message: "Draf publikasi dihapus" });
+  } catch (err: any) {
+    if (err instanceof PublicationRequestError) return res.status(err.statusCode).json({ message: err.message });
+    return res.status(500).json({ message: "Draf publikasi tidak dapat dihapus" });
+  }
+});
+
+// Discard pending editorial metadata without altering the live publication.
+router.delete("/:id/draft-revision", authenticate, requireEditor, async (req, res) => {
+  try {
+    await prisma.$transaction(async tx => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${req.params.id}))`;
+      const pub = await tx.publication.findUnique({ where: { id: req.params.id } });
+      if (!pub) throw new PublicationRequestError("Publikasi tidak ditemukan", 404);
+      if (pub.status !== "PUBLISHED" || !pub.draftData)
+        throw new PublicationRequestError("Tidak ada revisi draf pada publikasi terbit", 409);
+      await tx.publication.update({ where: { id: pub.id }, data: { draftData: Prisma.DbNull } });
+    });
+    return res.json({ success: true, message: "Revisi draf dibuang; publikasi terbit tetap tersedia" });
+  } catch (err: any) {
+    if (err instanceof PublicationRequestError) return res.status(err.statusCode).json({ message: err.message });
+    return res.status(500).json({ message: "Revisi draf tidak dapat dibuang" });
+  }
+});
 
 // ── DELETE /api/publications/:id ── (admin)
 router.delete("/:id", authenticate, requireEditor, async (req, res) => {

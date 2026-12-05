@@ -9,6 +9,7 @@ import { PUBLICATION_DEPARTMENTS } from "@/lib/publication-explorer";
 import { useAuthStore } from "@/lib/store/authStore";
 import PublicationIdentity from "@/components/shared/PublicationIdentity";
 import ImageCropInput from "@/components/admin/ImageCropInput";
+import { canDeleteDraftVersion, confirmDraftAction, draftActionFor, draftLabel, executeDraftAction } from "./draftActions";
 
 const RichTextEditor = dynamic(() => import("@/components/admin/RichTextEditor"), { ssr: false });
 type Format = "EDITORIAL_NOTE" | "RESEARCH_PAPER" | "PERSPECTIVE" | "POLICY_BRIEF" | "WORKING_PAPER" | "JOURNAL";
@@ -29,6 +30,7 @@ const WORKING_PAPER_METADATA_FIELDS = ["title", "excerpt", "department", "abstra
 type Field = typeof FIELDS[number];
 const INPUT: React.CSSProperties = { width: "100%", boxSizing: "border-box", padding: "11px 13px", border: "1px solid #c9d9df", borderRadius: 5, color: "#173642", background: "white", font: "inherit" };
 const PANEL: React.CSSProperties = { background: "#fff", border: "1px solid #dce6e8", borderRadius: 8, padding: "clamp(16px,3vw,28px)", marginBottom: 18 };
+const DANGER: React.CSSProperties = { color: "#bd3030", border: "1px solid #ebcaca", background: "white", borderRadius: 5, padding: "9px 14px" };
 
 function initialFormatForType(type?: PubType): Format { return type === "ARTICLE" ? "PERSPECTIVE" : "RESEARCH_PAPER"; }
 function lines(value: string): string[] { return value.split(/\n|,/).map(v => v.trim()).filter(Boolean); }
@@ -75,6 +77,7 @@ export default function PublicationForm({ type, id, basePath, initialFormat }: {
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const draftAction = draftActionFor(pub, user);
   const department = PUBLICATION_DEPARTMENTS.find(item => item.name === form.department);
 
   const load = useCallback(async () => {
@@ -196,6 +199,28 @@ export default function PublicationForm({ type, id, basePath, initialFormat }: {
     finally { setBusy(false); }
   };
 
+  const removePublicationDraft = async () => {
+    if (!id || !pub || !draftAction || busy || !confirmDraftAction(pub, draftAction)) return;
+    setBusy(true); setErrors({});
+    try {
+      await executeDraftAction(id, draftAction);
+      router.replace(basePath);
+    } catch (error: any) { setErrors({ general: error.response?.data?.message || "Draf tidak dapat dihapus" }); }
+    finally { setBusy(false); }
+  };
+
+  const removeVersionDraft = async (version: Version) => {
+    if (!id || busy || !canDeleteDraftVersion(pub, user, version)) return;
+    if (!window.confirm(`Hapus draf versi ${version.number}?\n\nHanya versi yang belum terbit ini yang dihapus. Versi terbit dan publikasi utama tetap tersedia.`)) return;
+    setBusy(true); setErrors({});
+    try {
+      await publicationsApi.deleteDraftVersion(id, version.id);
+      setVersions(previous => previous.filter(item => item.id !== version.id));
+      setVersionEdits(previous => { const next = { ...previous }; delete next[version.id]; return next; });
+    } catch (error: any) { setErrors({ general: error.response?.data?.message || "Draf versi tidak dapat dihapus" }); }
+    finally { setBusy(false); }
+  };
+
   if (loading) return <p role="status">Memuat publikasi…</p>;
   if (format === "JOURNAL") return <div style={{ padding: "clamp(20px,4vw,40px)", maxWidth: 760 }}>
     <Link href={basePath}>← Kembali ke publikasi</Link>
@@ -203,6 +228,8 @@ export default function PublicationForm({ type, id, basePath, initialFormat }: {
     <p>{pub?.title || "Terbitan jurnal lama"} tetap tersimpan. Pembuatan dan penyuntingan edisi jurnal ditunda sampai tahap pengembangan berikutnya.</p>
     <p>Halaman persiapan jurnal dapat diatur melalui pengaturan website.</p>
     {pub?.status === "PUBLISHED" && pub.publicationCode && <Link href={`/P/${pub.publicationCode}`}>Lihat terbitan lama</Link>}
+    {errors.general && <p role="alert" style={{ color: "#bd3030" }}>{errors.general}</p>}
+    {draftAction && <button type="button" disabled={busy} onClick={removePublicationDraft} style={{ ...DANGER, display: "block", marginTop: 16 }}>{draftLabel(draftAction)}</button>}
   </div>;
   const coverHint = format === "PERSPECTIVE" ? "3:2 lanskap · contoh 1500 × 1000 px" : format === "EDITORIAL_NOTE" ? "Opsional · rasio bebas" : "A4 potret · contoh 1400 × 1980 px";
   return <div style={{ padding: "clamp(16px,4vw,40px)", maxWidth: 1040, margin: "auto", color: "#173642" }}>
@@ -211,6 +238,10 @@ export default function PublicationForm({ type, id, basePath, initialFormat }: {
     <p style={{ color: "#627985" }}>Pilih format, isi kolom yang relevan, lalu simpan draf atau kirim untuk ditinjau.</p>
     {pub?.publicationCode && <PublicationIdentity code={pub.publicationCode} />}
     {errors.general && <p role="alert" style={{ color: "#bd3030" }}>{errors.general}</p>}
+    {draftAction && <div style={{ margin: "14px 0 18px" }}>
+      <button type="button" disabled={busy} onClick={removePublicationDraft} style={DANGER}>{draftLabel(draftAction)}</button>
+      {draftAction === "discard" && <small style={{ display: "block", color: "#667d86", marginTop: 5 }}>Publikasi yang sudah terbit akan tetap tersedia.</small>}
+    </div>}
     <section style={PANEL}><h2>Format dan metadata</h2>
       <label style={{ display: "block", marginBottom: 18 }}>Format publikasi
         <select value={format} onChange={e => setFormat(e.target.value as Format)} style={INPUT}>
@@ -296,7 +327,8 @@ export default function PublicationForm({ type, id, basePath, initialFormat }: {
             <label>PDF {version.pdfUrl ? "· sudah ada" : "· belum ada"}<input type="file" accept="application/pdf" onChange={event => changeVersion(version.id, { pdf: event.target.files?.[0] || null })} style={INPUT} /></label>
             <label>Ringkasan perubahan<textarea value={versionEdits[version.id]?.summary ?? version.changeSummary ?? ""} onChange={event => changeVersion(version.id, { summary: event.target.value })} rows={2} style={INPUT} /></label>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}><button type="button" disabled={busy} onClick={() => saveVersion(version.id)}>Simpan draf versi</button>
-              {canPublish && <button type="button" disabled={busy} onClick={() => publishVersion(version.id)}>Terbitkan versi ini</button>}</div>
+              {canPublish && <button type="button" disabled={busy} onClick={() => publishVersion(version.id)}>Terbitkan versi ini</button>}
+              {canDeleteDraftVersion(pub, user, version) && <button type="button" disabled={busy} onClick={() => removeVersionDraft(version)} style={DANGER}>Hapus draf versi</button>}</div>
           </div>}
         </li>)}</ol></>}
     </section>}

@@ -297,6 +297,9 @@ export const publicationsApi = {
   adminGet: (id: string) => api.get(`/publications/admin/${id}`),
   createVersion: (id: string, data: FormData) => api.post(`/publications/${id}/versions`, data),
   updateVersion: (id: string, versionId: string, data: FormData) => api.put(`/publications/${id}/versions/${versionId}`, data),
+  deleteDraftVersion: (id: string, versionId: string) => api.delete(`/publications/${id}/versions/${versionId}/draft`),
+  deleteDraft: (id: string) => api.delete(`/publications/${id}/draft`),
+  discardDraftRevision: (id: string) => api.delete(`/publications/${id}/draft-revision`),
 
   create: (data: FormData) =>
     api.post("/publications", data),
