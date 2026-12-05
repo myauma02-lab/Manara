@@ -57,7 +57,7 @@ export default function AdminLayananPage() {
                     style={{ padding: "7px 10px", border: "1px solid rgba(38,108,135,0.2)", borderRadius: "2px", color: "#7A9AA5", textDecoration: "none", fontSize: "12px" }}>
                     ↗
                   </a>
-                  <Link href={`/admin/layanan/${l.id}`}
+                  <Link href={`/dashboard/ops/layanan/${l.id}`}
                     style={{ padding: "7px 16px", background: l.accentColor, color: "#fff", borderRadius: "2px", textDecoration: "none", fontSize: "12px", fontWeight: 500 }}>
                     Edit
                   </Link>

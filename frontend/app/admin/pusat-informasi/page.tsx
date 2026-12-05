@@ -7,6 +7,8 @@ const TYPE_CONFIG = {
   ALL:      { label: "Semua",      color: "#266c87", bg: "rgba(38,108,135,0.08)" },
   NEWS:     { label: "News",       color: "#266c87", bg: "rgba(38,108,135,0.08)" },
   AWARD:    { label: "Awards",     color: "#C6AD8A", bg: "rgba(198,173,138,0.12)" },
+  MAGAZINE: { label: "Magazine",  color: "#5F8F8A", bg: "rgba(95,143,138,0.12)" },
+  AGENDA:   { label: "Agenda",    color: "#8A8F5E", bg: "rgba(138,143,94,0.12)" },
 };
 
 const STATUS_CONFIG = {
@@ -88,7 +90,7 @@ export default function AdminPusatInformasiPage() {
 
         {/* Tombol tambah per type */}
         <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-          {Object.entries(TYPE_CONFIG).filter(([k]) => k !== "ALL").map(([key, cfg]) => (
+          {Object.entries(TYPE_CONFIG).filter(([k]) => k === "NEWS" || k === "AWARD").map(([key, cfg]) => (
             <Link key={key} href={`/admin/pusat-informasi/new?type=${key}`}
               style={{ display: "inline-flex", alignItems: "center", gap: "6px", padding: "9px 16px", border: `1px solid ${cfg.color}30`, borderRadius: "2px", fontSize: "12px", fontWeight: 500, color: cfg.color, textDecoration: "none", letterSpacing: "0.04em", textTransform: "uppercase", background: cfg.bg }}>
               + {cfg.label}
@@ -101,7 +103,7 @@ export default function AdminPusatInformasiPage() {
       <div style={{ display: "flex", gap: "10px", marginBottom: "20px", flexWrap: "wrap", alignItems: "center" }}>
         {/* Type tabs */}
         <div style={{ display: "flex", gap: "4px", background: "#fff", border: "1px solid rgba(38,108,135,0.1)", borderRadius: "4px", padding: "4px" }}>
-          {Object.entries(TYPE_CONFIG).map(([key, cfg]) => (
+          {Object.entries(TYPE_CONFIG).filter(([k]) => k === "ALL" || k === "NEWS" || k === "AWARD").map(([key, cfg]) => (
             <button key={key} onClick={() => setActiveType(key)}
               style={{ padding: "6px 14px", fontSize: "12px", fontWeight: 500, borderRadius: "2px", border: "none", cursor: "pointer", background: activeType === key ? cfg.bg : "transparent", color: activeType === key ? cfg.color : "#7A9AA5", transition: "all 0.2s" }}>
               {cfg.label}
@@ -134,7 +136,7 @@ export default function AdminPusatInformasiPage() {
               Belum ada konten.
             </p>
             <p style={{ fontSize: "13px", color: "#B8CDD2", marginBottom: "20px" }}>
-              Mulai tambahkan news, awards, magazine, atau agenda.
+              Mulai tambahkan news atau awards.
             </p>
             <Link href="/admin/pusat-informasi/new?type=NEWS"
               style={{ fontSize: "13px", fontWeight: 500, color: "#266c87", border: "1px solid rgba(38,108,135,0.2)", padding: "9px 20px", borderRadius: "2px", textDecoration: "none" }}>

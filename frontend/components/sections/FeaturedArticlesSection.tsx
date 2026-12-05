@@ -9,7 +9,8 @@ function getReadTime(content?: string | null) {
 }
 
 export default async function FeaturedArticlesSection() {
-  const articles = await serverPublicationsApi.list({ type: "ARTICLE", limit: "4" }).catch(() => []);
+  const articles = await serverPublicationsApi.list({ type: "ARTICLE", limit: "4" }).catch(() => null);
+  if (articles === null) return <section className={styles.section} aria-label="Bacaan pilihan"><div className={styles.container}><p role="status">Bacaan pilihan sementara tidak dapat dimuat. Silakan coba kembali nanti.</p></div></section>;
   const featured = articles?.[0];
   const supporting = articles?.slice(1, 4) || [];
   if (!featured) return null;

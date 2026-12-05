@@ -170,6 +170,7 @@ router.delete("/employees/notes/:noteId", authenticate, requireHR, async (req, r
 // ─────────────────────────────────────────────────────
 
 router.get("/interviews", authenticate, requireHR, async (req, res) => {
+  res.set("Cache-Control", "private, no-store");
   try {
     const { result, upcoming } = req.query as any;
     const where: any = {};
@@ -265,6 +266,7 @@ router.delete("/interviews/:id", authenticate, requireHR, async (req, res) => {
 // ─────────────────────────────────────────────────────
 
 router.get("/pipeline", authenticate, requireHR, async (_req, res) => {
+  res.set("Cache-Control", "private, no-store");
   try {
     const [batches, appsByStatus, recentApps] = await Promise.all([
       prisma.recruitment.findMany({
@@ -281,7 +283,7 @@ router.get("/pipeline", authenticate, requireHR, async (_req, res) => {
       prisma.application.findMany({
         take: 10,
         orderBy: { createdAt: "desc" },
-        include: { recruitment: { select: { batchName: true } } },
+        select: { id: true, fullName: true, position: true, status: true },
       }),
     ]);
 
@@ -305,6 +307,7 @@ router.get("/pipeline", authenticate, requireHR, async (_req, res) => {
 // ─────────────────────────────────────────────────────
 
 router.get("/applications", authenticate, requireHR, async (req, res) => {
+  res.set("Cache-Control", "private, no-store");
   try {
     const {
       status, position, search,
@@ -329,7 +332,16 @@ router.get("/applications", authenticate, requireHR, async (req, res) => {
       prisma.application.findMany({
         where, take, skip,
         orderBy: { createdAt: "desc" },
-        include: {
+        select: {
+          id: true,
+          recruitmentId: true,
+          fullName: true,
+          email: true,
+          phone: true,
+          position: true,
+          status: true,
+          createdAt: true,
+          updatedAt: true,
           recruitment: { select: { batchName: true } },
           interviews: {
             select: { id: true, scheduledAt: true, result: true },
@@ -352,6 +364,7 @@ router.get("/applications", authenticate, requireHR, async (req, res) => {
 });
 
 router.get("/applications/:id", authenticate, requireHR, async (req, res) => {
+  res.set("Cache-Control", "private, no-store");
   try {
     const app = await prisma.application.findUnique({
       where: { id: req.params.id },

@@ -185,7 +185,7 @@ export const sendApplicationConfirmation = async (data: {
 // ── 6. Update status lamaran ke pelamar ──
 export const sendStatusUpdateEmail = async (data: {
   fullName: string; email: string; position: string;
-  status: string; adminNotes?: string;
+  status: string;
 }) => {
   const statusMap: Record<string, { label: string; pesan: string; color: string }> = {
     REVIEWING: {
@@ -225,7 +225,6 @@ export const sendStatusUpdateEmail = async (data: {
     <p style="font-size:15px;font-weight:300;color:#3A5560;line-height:1.8;margin:0 0 20px;">
       ${info.pesan}
     </p>
-    ${data.adminNotes ? infoBox("Catatan dari Tim Manara", data.adminNotes) : ""}
     ${btn("Kunjungi Manara", "https://manarainstitute.id")}
   `;
 

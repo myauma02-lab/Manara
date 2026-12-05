@@ -9,6 +9,9 @@ import type { Metadata } from "next";
 
 const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || "https://www.manarainstitute.id").replace(/\/$/, "");
 
+// Do not materialize an empty or failed catalogue during the Docker build.
+export const dynamic = "force-dynamic";
+
 export const metadata: Metadata = {
   title: "Publikasi",
   description: "Jelajahi artikel dan dokumen kebijakan Manara Institute.",
@@ -17,11 +20,9 @@ export const metadata: Metadata = {
 
 async function getPublications(): Promise<PublicationCardData[]> {
   const types = ["ARTICLE", "PAPER"] as const;
-  const results = await Promise.all(types.map(type =>
-    serverPublicationsApi.listAll(type).catch(() => [])
-  ));
+  const results = await Promise.all(types.map(type => serverPublicationsApi.listAll(type)));
 
-  return results.flatMap(items => (items || [])
+  return results.flatMap(items => items
     .map(adaptPublication)
     .filter((item): item is PublicationCardData => item !== null));
 }

@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { usersApi } from "@/lib/api";
-import { ROLE_CONFIG, type UserRole } from "@/lib/store/authStore";
+import { ROLE_CONFIG, type UserRole, useAuthStore } from "@/lib/store/authStore";
 
 const ROLES = Object.entries(ROLE_CONFIG).map(([key, val]) => ({
   key,
@@ -10,35 +10,63 @@ const ROLES = Object.entries(ROLE_CONFIG).map(([key, val]) => ({
 }));
 
 export default function AdminUsersPage() {
+  const { user: currentUser, token, setAuth } = useAuthStore();
   const [users, setUsers] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [showCreate, setShowCreate] = useState(false);
-  const [editingUser, setEditingUser] = useState<any | null>(null);
+  const [accountAction, setAccountAction] = useState<{ user: any; mode: "name" | "password" } | null>(null);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [pendingUserId, setPendingUserId] = useState<string | null>(null);
+  const isSuperadmin = currentUser?.role === "SUPERADMIN";
+  const activeSuperadmins = users.filter(u => u.role === "SUPERADMIN" && u.isActive).length;
 
   const load = () => {
     setLoading(true);
     usersApi.list()
       .then(r => setUsers(r.data.data || []))
-      .catch(() => {})
+      .catch(err => setError(err.response?.data?.message || "Gagal memuat pengguna"))
       .finally(() => setLoading(false));
   };
 
   useEffect(() => { load(); }, []);
 
-  const handleToggleActive = async (u: any) => {
-    await usersApi.update(u.id, { isActive: !u.isActive });
-    load();
+  const updateAccount = async (id: string, data: Partial<{ name: string; role: string; isActive: boolean }>) => {
+    const response = await usersApi.update(id, data);
+    const updated = response.data.data;
+    setUsers(previous => previous.map(u => u.id === id ? { ...u, ...updated } : u));
+    if (currentUser?.id === id && token) {
+      setAuth({ ...currentUser, name: updated.name, role: updated.role }, token);
+    }
   };
 
-  const handleChangeRole = async (userId: string, role: string) => {
-    await usersApi.update(userId, { role });
-    load();
+  const handleToggleActive = async (u: any) => {
+    setError("");
+    setNotice("");
+    setPendingUserId(u.id);
+    try { await updateAccount(u.id, { isActive: !u.isActive }); }
+    catch (err: any) { setError(err.response?.data?.message || "Gagal mengubah status pengguna"); }
+    finally { setPendingUserId(null); }
+  };
+
+  const handleChangeRole = async (u: any, role: string) => {
+    if (role === "SUPERADMIN" && u.role !== role && !confirm(`Tetapkan ${u.name} sebagai Superadmin? Pastikan akun ini milik Direktur atau Sekjen.`)) return;
+    setError("");
+    setNotice("");
+    setPendingUserId(u.id);
+    try { await updateAccount(u.id, { role }); }
+    catch (err: any) { setError(err.response?.data?.message || "Gagal mengubah role pengguna"); }
+    finally { setPendingUserId(null); }
   };
 
   const handleDelete = async (id: string, name: string) => {
     if (!confirm(`Hapus user "${name}"? Tindakan ini tidak dapat dibatalkan.`)) return;
-    await usersApi.delete(id);
-    load();
+    setError("");
+    setNotice("");
+    setPendingUserId(id);
+    try { await usersApi.delete(id); setUsers(previous => previous.filter(u => u.id !== id)); }
+    catch (err: any) { setError(err.response?.data?.message || "Gagal menghapus pengguna"); }
+    finally { setPendingUserId(null); }
   };
 
   const getRoleConfig = (role: string) =>
@@ -49,7 +77,7 @@ export default function AdminUsersPage() {
       <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", marginBottom: "28px", flexWrap: "wrap", gap: "16px" }}>
         <div>
           <p style={{ fontSize: "11px", letterSpacing: "0.16em", textTransform: "uppercase", color: "#B8CDD2", marginBottom: "4px" }}>
-            Super Admin
+            Administrasi Akun
           </p>
           <h1 style={{ fontFamily: "Georgia,serif", fontSize: "32px", fontWeight: 300, color: "#0F2830", marginBottom: "4px" }}>
             Manajemen Pengguna
@@ -74,7 +102,11 @@ export default function AdminUsersPage() {
             </div>
           ))}
         </div>
+        <p style={{ fontSize: "12px", color: "#7A9AA5", marginTop: "10px" }}>Role Superadmin hanya untuk Direktur dan Sekjen. Minimal satu Superadmin aktif harus dipertahankan. Reset password dan hapus akun dikelola oleh Superadmin.</p>
       </div>
+
+      {error && <p role="alert" style={{ color: "#bd3030", background: "#fff", border: "1px solid #f2d0d0", padding: "12px 16px", borderRadius: "6px", marginBottom: "16px" }}>{error}</p>}
+      {notice && <p role="status" style={{ color: "#3F6F6A", background: "#fff", border: "1px solid #c9d9df", padding: "12px 16px", borderRadius: "6px", marginBottom: "16px" }}>{notice}</p>}
 
       {/* Table */}
       <div style={{ background: "#fff", border: "1px solid rgba(38,108,135,0.1)", borderRadius: "8px", overflow: "hidden" }}>
@@ -92,6 +124,9 @@ export default function AdminUsersPage() {
 
             {users.map(u => {
               const rc = getRoleConfig(u.role);
+              const isSelf = u.id === currentUser?.id;
+              const isLastSuperadmin = u.role === "SUPERADMIN" && u.isActive && activeSuperadmins === 1;
+              const busy = pendingUserId !== null;
               return (
                 <div key={u.id} style={{ display: "grid", gridTemplateColumns: "1fr 160px 200px 80px 200px", padding: "14px 20px", borderBottom: "1px solid rgba(38,108,135,0.05)", alignItems: "center" }}>
 
@@ -119,41 +154,38 @@ export default function AdminUsersPage() {
                   {/* Change role */}
                   <select
                     value={u.role}
-                    onChange={e => handleChangeRole(u.id, e.target.value)}
+                    onChange={e => handleChangeRole(u, e.target.value)}
+                    disabled={busy || isLastSuperadmin}
+                    aria-label={`Role ${u.name}`}
+                    title={isLastSuperadmin ? "Superadmin aktif terakhir harus dipertahankan" : undefined}
                     style={{ fontSize: "12px", padding: "6px 10px", border: "1px solid rgba(38,108,135,0.15)", borderRadius: "4px", outline: "none", color: "#3A5560", background: "#fff", cursor: "pointer" }}
                   >
-                    {ROLES.map(r => (
+                    {ROLES.filter(r => !isSelf || ["SUPERADMIN", "SEKJEN"].includes(r.key)).map(r => (
                       <option key={r.key} value={r.key}>{r.label}</option>
                     ))}
                   </select>
 
                   {/* Toggle active */}
-                  <button onClick={() => handleToggleActive(u)}
+                  <button onClick={() => handleToggleActive(u)} disabled={busy || isSelf || isLastSuperadmin}
+                    title={isSelf ? "Akun sendiri tidak dapat dinonaktifkan" : isLastSuperadmin ? "Superadmin aktif terakhir harus dipertahankan" : undefined}
                     style={{ fontSize: "11px", fontWeight: 500, padding: "5px 10px", borderRadius: "4px", border: "none", cursor: "pointer", background: u.isActive ? "rgba(63,111,106,0.1)" : "rgba(248,113,113,0.1)", color: u.isActive ? "#3F6F6A" : "#f87171" }}>
                     {u.isActive ? "Aktif" : "Nonaktif"}
                   </button>
 
                   {/* Actions */}
                   <div style={{ display: "flex", gap: "8px" }}>
-                    <button onClick={() => setEditingUser(u)}
+                    <button onClick={() => setAccountAction({ user: u, mode: "name" })} disabled={busy}
                       style={{ fontSize: "12px", color: "#266c87", border: "1px solid rgba(38,108,135,0.2)", borderRadius: "4px", padding: "5px 12px", background: "none", cursor: "pointer" }}>
                       Edit
                     </button>
-                    <button onClick={() => {
-                      const newPw = prompt(`Reset password untuk ${u.name}?\nMasukkan password baru:`);
-                      if (newPw && newPw.length >= 8) {
-                        usersApi.resetPassword(u.id, newPw).then(() => alert("Password berhasil direset!")).catch(() => alert("Gagal reset password"));
-                      } else if (newPw) {
-                        alert("Password minimal 8 karakter");
-                      }
-                    }}
+                    {isSuperadmin && <button onClick={() => setAccountAction({ user: u, mode: "password" })} disabled={busy}
                       style={{ fontSize: "12px", color: "#C6AD8A", border: "1px solid rgba(198,173,138,0.25)", borderRadius: "4px", padding: "5px 12px", background: "none", cursor: "pointer" }}>
                       Reset PW
-                    </button>
-                    <button onClick={() => handleDelete(u.id, u.name)}
+                    </button>}
+                    {isSuperadmin && !isSelf && !isLastSuperadmin && <button onClick={() => handleDelete(u.id, u.name)} disabled={busy}
                       style={{ fontSize: "12px", color: "#f87171", background: "none", border: "none", cursor: "pointer" }}>
                       Hapus
-                    </button>
+                    </button>}
                   </div>
                 </div>
               );
@@ -169,6 +201,66 @@ export default function AdminUsersPage() {
           onSuccess={() => { setShowCreate(false); load(); }}
         />
       )}
+      {accountAction && (
+        <AccountActionModal
+          action={accountAction}
+          onClose={() => setAccountAction(null)}
+          onSave={async value => {
+            setNotice("");
+            setError("");
+            if (accountAction.mode === "name") await updateAccount(accountAction.user.id, { name: value });
+            else await usersApi.resetPassword(accountAction.user.id, value);
+            setNotice(accountAction.mode === "name" ? "Nama pengguna berhasil diperbarui." : "Password berhasil direset.");
+            setAccountAction(null);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function AccountActionModal({ action, onClose, onSave }: {
+  action: { user: { id: string; name: string }; mode: "name" | "password" };
+  onClose: () => void;
+  onSave: (value: string) => Promise<void>;
+}) {
+  const isPassword = action.mode === "password";
+  const [value, setValue] = useState(isPassword ? "" : action.user.name);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setSaving(true);
+    setError("");
+    try {
+      await onSave(value);
+    } catch (err: any) {
+      setError(err.response?.data?.message || "Gagal menyimpan perubahan akun");
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.4)", zIndex: 200, display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
+      <form role="dialog" aria-modal="true" aria-labelledby="account-action-title" onSubmit={submit}
+        style={{ width: "100%", maxWidth: 440, background: "#fff", borderRadius: 12, padding: 24, boxShadow: "0 24px 80px rgba(0,0,0,0.2)" }}>
+        <h2 id="account-action-title" style={{ fontFamily: "Georgia,serif", color: "#0F2830", fontSize: 22, marginBottom: 6 }}>
+          {isPassword ? "Reset Password" : "Edit Pengguna"}
+        </h2>
+        <p style={{ fontSize: 13, color: "#7A9AA5", marginBottom: 20 }}>{action.user.name}</p>
+        <label style={{ display: "block", fontSize: 13, color: "#0F2830", marginBottom: 16 }}>
+          {isPassword ? "Password baru (minimal 8 karakter)" : "Nama lengkap"}
+          <input type={isPassword ? "password" : "text"} value={value} onChange={event => setValue(event.target.value)}
+            autoComplete={isPassword ? "new-password" : "name"} minLength={isPassword ? 8 : 1} required disabled={saving}
+            style={{ width: "100%", padding: "10px 13px", border: "1px solid rgba(38,108,135,0.2)", borderRadius: 6, marginTop: 6, boxSizing: "border-box" }} />
+        </label>
+        {error && <p role="alert" style={{ fontSize: 13, color: "#bd3030", marginBottom: 12 }}>{error}</p>}
+        <div style={{ display: "flex", justifyContent: "flex-end", gap: 10 }}>
+          <button type="button" onClick={onClose} disabled={saving} style={{ padding: "9px 15px", border: "1px solid #c9d9df", background: "#fff", borderRadius: 6, color: "#3A5560" }}>Batal</button>
+          <button type="submit" disabled={saving} style={{ padding: "9px 15px", border: 0, background: "#266c87", borderRadius: 6, color: "#fff" }}>{saving ? "Menyimpan..." : "Simpan"}</button>
+        </div>
+      </form>
     </div>
   );
 }
@@ -188,6 +280,7 @@ function CreateUserModal({ onClose, onSuccess }: { onClose: () => void; onSucces
     if (form.password.length < 8) {
       setError("Password minimal 8 karakter"); return;
     }
+    if (form.role === "SUPERADMIN" && !confirm("Tetapkan akun ini sebagai Superadmin? Pastikan pemiliknya adalah Direktur atau Sekjen.")) return;
     setSaving(true);
     try {
       await usersApi.create(form);
@@ -241,7 +334,7 @@ function CreateUserModal({ onClose, onSuccess }: { onClose: () => void; onSucces
               Password *
             </label>
             <input type="password" value={form.password} onChange={e => setForm(f => ({ ...f, password: e.target.value }))}
-              placeholder="Min. 6 karakter" required minLength={6} style={inputStyle} />
+              placeholder="Min. 8 karakter" required minLength={8} autoComplete="new-password" style={inputStyle} />
           </div>
 
           <div>

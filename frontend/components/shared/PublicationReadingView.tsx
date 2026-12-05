@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { cache } from "react";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import Navbar from "@/components/layout/Navbar";
@@ -14,6 +15,14 @@ type Version = { id: string; number: number; versionDate: string; coverImage?: s
 const LABELS: Record<string, string> = { EDITORIAL_NOTE: "Editorial Note", RESEARCH_PAPER: "Research Paper", PERSPECTIVE: "Perspective", POLICY_BRIEF: "Policy Brief", WORKING_PAPER: "Working Paper", JOURNAL: "Manara Journal" };
 const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || "https://www.manarainstitute.id").replace(/\/$/, "");
 
+// Metadata and page rendering use the same lookup in a request. Only a
+// confirmed missing publication (or the wrong detail route) is a 404.
+const getPublication = cache(async (slug: string, kind: Kind) => {
+  const pub = await serverPublicationsApi.detail(slug);
+  if (!pub || (kind === "artikel" && pub.type !== "ARTICLE") || (kind === "paper" && pub.type !== "PAPER") || (kind === "journal" && pub.type !== "JOURNAL")) notFound();
+  return pub;
+});
+
 function formatOf(pub: any): string {
   if (pub.format) return pub.format;
   if (pub.type === "ARTICLE") return "PERSPECTIVE";
@@ -23,15 +32,14 @@ function formatOf(pub: any): string {
 }
 
 export async function publicationMetadata(slug: string, kind: Kind): Promise<Metadata> {
-  const pub = await serverPublicationsApi.detail(slug);
+  const pub = await getPublication(slug, kind);
   const canonical = `${SITE_URL}/publikasi/${kind}/${encodeURIComponent(slug)}`;
   return { title: pub?.title ? `${pub.title} | Manara` : "Publikasi Manara", description: pub?.excerpt || pub?.abstract || "Publikasi Manara Institute", alternates: { canonical }, other: pub?.publicationCode ? { publicationCode: pub.publicationCode } : undefined };
 }
 
 export default async function PublicationReadingView({ slug, kind }: { slug: string; kind: Kind }) {
-  const pub = await serverPublicationsApi.detail(slug);
+  const pub = await getPublication(slug, kind);
   const canonicalPath = `/publikasi/${kind}/${encodeURIComponent(slug)}`;
-  if (!pub || (kind === "artikel" && pub.type !== "ARTICLE") || (kind === "paper" && pub.type !== "PAPER") || (kind === "journal" && pub.type !== "JOURNAL")) notFound();
 
   const format = formatOf(pub);
   const versions = (pub.versions || []) as Version[];

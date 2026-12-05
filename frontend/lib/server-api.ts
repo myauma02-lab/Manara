@@ -35,29 +35,125 @@ async function serverFetchPayload<T>(path: string): Promise<T | null> {
   }
 }
 
-// ── Publications ─────────────────────────────────────
-export const serverPublicationsApi = {
-  detail: (slug: string) =>
-    serverFetch<any>(`/publications/${slug}`),
+// ── Publications: a genuine 404 is different from an unavailable API ──
+export class ServerApiError extends Error {
+  constructor(readonly status: 502 | 503, message: string) {
+    super(message);
+    this.name = "ServerApiError";
+  }
+}
 
-  list: (params?: Record<string, string>) => {
-    const qs = params ? "?" + new URLSearchParams(params).toString() : "";
-    return serverFetch<any[]>(`/publications${qs}`);
+type PublicationType = "ARTICLE" | "PAPER" | "JOURNAL";
+type PublicationRoute = { slug: string; type: PublicationType };
+type ApiPayload = { success: true; data: unknown; pagination?: unknown };
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+function isPublicationRoute(value: unknown): value is PublicationRoute {
+  return isRecord(value) && typeof value.slug === "string" && !!value.slug.trim() &&
+    value.slug !== "." && value.slug !== ".." &&
+    (value.type === "ARTICLE" || value.type === "PAPER" || value.type === "JOURNAL");
+}
+
+function isPublicationRecord(value: unknown): value is PublicationRoute & { id: string; title: string } {
+  return isRecord(value) && typeof value.id === "string" && !!value.id &&
+    typeof value.title === "string" && !!value.title.trim() && isPublicationRoute(value);
+}
+
+async function strictPayload(path: string, { allowNotFound = false, fresh = false } = {}): Promise<ApiPayload | null> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_URL}${path}`, {
+      ...(fresh ? { cache: "no-store" } : { next: { revalidate: 60 } }),
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch {
+    throw new ServerApiError(503, "API tidak dapat dihubungi");
+  }
+  if (response.status === 404 && allowNotFound) return null;
+  if (!response.ok) {
+    throw new ServerApiError([429, 503, 504].includes(response.status) ? 503 : 502, `API merespons HTTP ${response.status}`);
+  }
+  let payload: unknown;
+  try { payload = await response.json(); }
+  catch { throw new ServerApiError(502, "Respons API bukan JSON yang valid"); }
+  if (!isRecord(payload) || payload.success !== true || !("data" in payload))
+    throw new ServerApiError(502, "Struktur respons API tidak valid");
+  return payload as ApiPayload;
+}
+
+function publicationList(payload: ApiPayload, type?: string): any[] {
+  if (!Array.isArray(payload.data) || !payload.data.every(item => isPublicationRecord(item) && (!type || item.type === type)))
+    throw new ServerApiError(502, "Data daftar publikasi tidak valid");
+  return payload.data;
+}
+
+export const serverPublicationsApi = {
+  async detail(slug: string): Promise<any | null> {
+    const payload = await strictPayload(`/publications/${encodeURIComponent(slug)}`, { allowNotFound: true });
+    if (!payload) return null;
+    if (!isPublicationRecord(payload.data)) throw new ServerApiError(502, "Data detail publikasi tidak valid");
+    return payload.data;
   },
 
-  listAll: async (type: "ARTICLE" | "PAPER" | "JOURNAL") => {
+  async byCode(code: string): Promise<PublicationRoute | null> {
+    const payload = await strictPayload(`/publications/code/${encodeURIComponent(code)}`, { allowNotFound: true, fresh: true });
+    if (!payload) return null;
+    if (!isPublicationRoute(payload.data)) throw new ServerApiError(502, "Data permalink tidak valid");
+    return payload.data;
+  },
+
+  async list(params?: Record<string, string>): Promise<any[]> {
+    const qs = params ? "?" + new URLSearchParams(params).toString() : "";
+    const payload = await strictPayload(`/publications${qs}`);
+    return publicationList(payload, params?.type);
+  },
+
+  async listAll(type: PublicationType): Promise<any[]> {
     const items: any[] = [];
+    const seen = new Set<string>();
+    const limit = 50;
+    let expectedTotal: number | undefined;
+    // Never return a partial catalogue, including when page 2+ fails or
+    // changes between requests. Avoid mixing cached pages from different times.
     for (let page = 1; page <= 100; page++) {
-      const result = await serverFetchPayload<{ data: any[]; pagination?: { pages: number } }>(
-        `/publications?${new URLSearchParams({ type, page: String(page), limit: "50" })}`
+      const payload = await strictPayload(
+        `/publications?${new URLSearchParams({ type, page: String(page), limit: String(limit) })}`,
+        { fresh: true },
       );
-      if (!result?.data?.length) break;
-      items.push(...result.data);
-      if (page >= (result.pagination?.pages || 1)) break;
+      const data = publicationList(payload, type);
+      const pagination = payload.pagination;
+      if (!isRecord(pagination) || typeof pagination.total !== "number" ||
+        !Number.isSafeInteger(pagination.total) || pagination.total < 0 ||
+        pagination.page !== page || pagination.limit !== limit ||
+        pagination.pages !== Math.ceil(pagination.total / limit))
+        throw new ServerApiError(502, "Informasi halaman publikasi tidak valid");
+
+      expectedTotal ??= pagination.total;
+      if (expectedTotal > limit * 100)
+        throw new ServerApiError(503, "Daftar publikasi melebihi kapasitas pengambilan saat ini");
+      const expectedLength = Math.min(limit, Math.max(0, expectedTotal - (page - 1) * limit));
+      if (pagination.total !== expectedTotal || data.length !== expectedLength)
+        throw new ServerApiError(503, "Daftar publikasi berubah saat dimuat");
+      for (const item of data) {
+        if (seen.has(item.id)) throw new ServerApiError(502, "Publikasi duplikat dalam daftar");
+        seen.add(item.id);
+        items.push(item);
+      }
+      if (items.length === expectedTotal) return items;
     }
-    return items;
+    throw new ServerApiError(503, "Daftar publikasi belum dapat dimuat seluruhnya");
   },
 };
+
+// A sitemap must not silently omit founders when the API fails either.
+export async function serverSitemapFounders(): Promise<any[]> {
+  const payload = await strictPayload("/founders", { fresh: true });
+  if (!Array.isArray(payload.data)) throw new ServerApiError(502, "Daftar founder tidak valid");
+  return payload.data;
+}
 
 // ── Projects ──────────────────────────────────────────
 export const serverProjectsApi = {

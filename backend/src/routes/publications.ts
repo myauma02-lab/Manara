@@ -4,11 +4,82 @@ import { prisma } from "../utils/prisma";
 import { authenticate, requireEditor, requirePublikasi } from "../middleware/auth";
 import { uploadPublication } from "../middleware/upload";
 import { validate } from "../middleware/validate";
+import { AppError } from "../middleware/errorHandler";
 import slugify from "slugify";
 import { Prisma, type PublicationFormat, type PublicationType } from "@prisma/client";
 import { inferFormat, publicationValidation, typeForFormat, uploadedCoverRatio, coverRatioValid } from "../services/publicationFormat";
 
 const router = Router();
+
+// Public endpoints read only the published record. Editorial revisions in
+// draftData belong to the authenticated CMS endpoints, including when the
+// publication itself is already published.
+const publicPublicationSelect = {
+  id: true,
+  type: true,
+  format: true,
+  department: true,
+  slug: true,
+  publicationCode: true,
+  title: true,
+  excerpt: true,
+  content: true,
+  abstract: true,
+  coverImage: true,
+  coverRatio: true,
+  imageFocusX: true,
+  imageFocusY: true,
+  status: true,
+  isFeatured: true,
+  viewCount: true,
+  publishedAt: true,
+  createdAt: true,
+  updatedAt: true,
+  authorId: true,
+  categoryId: true,
+  author: { select: { id: true, name: true, avatar: true } },
+  category: { select: { id: true, name: true, slug: true, color: true } },
+  tags: {
+    select: {
+      id: true,
+      publicationId: true,
+      tagId: true,
+      tag: { select: { id: true, name: true, slug: true } },
+    },
+  },
+  articleSubtype: true,
+  paperSubtype: true,
+  authors: true,
+  authorAffiliation: true,
+  keywords: true,
+  topics: true,
+  pdfUrl: true,
+  attribution: true,
+  imageCredit: true,
+  argumentSummary: true,
+  references: true,
+  dataUrl: true,
+  attachments: true,
+  policyProblem: true,
+  decisionMakers: true,
+  executiveSummary: true,
+  recommendations: true,
+  evidence: true,
+  policyOptions: true,
+  implementationNotes: true,
+  seriesNumber: true,
+  feedbackUrl: true,
+  followUpResearchUrl: true,
+  downloadCount: true,
+  institutions: true,
+  volume: true,
+  issue: true,
+  year: true,
+  doi: true,
+  reviewers: true,
+  citations: true,
+  issn: true,
+} satisfies Prisma.PublicationSelect;
 
 function jsonArray(value: unknown): any[] {
   if (Array.isArray(value)) return value;
@@ -53,17 +124,63 @@ function parsePublicationTopics(value: string): string[] {
 }
 
 // ── Helper generate slug unik ──
-async function makeSlug(title: string, excludeId?: string): Promise<string> {
+async function makeSlug(title: string, excludeId?: string, db: Pick<Prisma.TransactionClient, "publication"> = prisma): Promise<string> {
   let base = slugify(title, { lower: true, strict: true }).substring(0, 80);
   let slug = base;
   let counter = 1;
   while (true) {
-    const existing = await prisma.publication.findUnique({ where: { slug } });
+    const existing = await db.publication.findUnique({ where: { slug } });
     if (!existing || existing.id === excludeId) break;
     slug = `${base}-${counter}`;
     counter++;
   }
   return slug;
+}
+
+class PublicationRequestError extends AppError {
+  constructor(message: string, statusCode: number, readonly fields?: Record<string, string>) {
+    super(message, statusCode);
+  }
+}
+
+function parseDate(value: unknown, field: string, fallback: Date | null): Date | null {
+  if (value === undefined || value === null || value === "") return fallback;
+  const date = typeof value === "string" ? new Date(value) : null;
+  if (!date || Number.isNaN(date.getTime()))
+    throw new PublicationRequestError("Tanggal tidak valid", 422, { [field]: "Periksa tanggal" });
+  return date;
+}
+
+function textList(value: unknown, field: string): string[] {
+  try {
+    const parsed = typeof value === "string" ? JSON.parse(value) : value;
+    if (!Array.isArray(parsed) || parsed.some(item => typeof item !== "string")) throw new Error();
+    return parsed.map(item => item.trim()).filter(Boolean);
+  } catch {
+    throw new PublicationRequestError("Format daftar tidak valid", 422, { [field]: "Periksa daftar" });
+  }
+}
+
+const workingPaperTextFields = ["title", "excerpt", "department", "abstract", "seriesNumber", "feedbackUrl", "followUpResearchUrl"] as const;
+// Only promote editable metadata from a saved draft; identity, status, format,
+// slug and file URLs are determined by the publication/version workflow itself.
+const stagedMetadataFields = [...workingPaperTextFields, "publishedAt", "authors", "topics", "content", "attribution", "imageCredit", "authorAffiliation", "argumentSummary", "dataUrl", "policyProblem", "decisionMakers", "executiveSummary", "evidence", "policyOptions", "implementationNotes", "references", "recommendations", "attachments", "imageFocusX", "imageFocusY", "keywords", "institutions", "categoryId", "isFeatured", "volume", "issue", "year", "doi", "reviewers", "citations", "issn"] as const;
+
+function workingPaperMetadata(staged: Record<string, any>, body: Record<string, any>): Record<string, any> {
+  if (staged.format && staged.format !== "WORKING_PAPER")
+    throw new PublicationRequestError("Format draf bukan Working Paper. Simpan kembali format yang benar sebelum menerbitkan versi.", 409);
+  const metadata: Record<string, any> = {};
+  for (const key of stagedMetadataFields) if (staged[key] !== undefined) metadata[key] = staged[key];
+  for (const key of workingPaperTextFields) {
+    if (body[key] === undefined) continue;
+    if (typeof body[key] !== "string")
+      throw new PublicationRequestError("Metadata tidak valid", 422, { [key]: "Isi dengan teks" });
+    metadata[key] = key === "title" ? body[key].trim() : body[key].trim() || null;
+  }
+  if (body.authors !== undefined) metadata.authors = textList(body.authors, "authors");
+  if (body.topics !== undefined) metadata.topics = [...new Set(textList(body.topics, "topics").filter(topic => ALLOWED_PUBLICATION_TOPICS.has(topic)))];
+  if (body.publishedAt !== undefined) metadata.publishedAt = body.publishedAt;
+  return metadata;
 }
 
 // PostgreSQL sequences allocate unique, non-reusable numbers under concurrent requests.
@@ -130,18 +247,9 @@ router.get("/", async (req, res) => {
           { isFeatured: "desc" },
           { publishedAt: "desc" },
           { createdAt: "desc" },
+          { id: "asc" },
         ],
-        include: {
-          author: {
-            select: { id: true, name: true, avatar: true, },
-          },
-          category: {
-            select: { id: true, name: true, slug: true, color: true },
-          },
-          tags: {
-            include: { tag: { select: { id: true, name: true, slug: true } } },
-          },
-        },
+        select: publicPublicationSelect,
       }),
       prisma.publication.count({ where }),
     ]);
@@ -209,73 +317,85 @@ router.post("/:id/versions", authenticate, requirePublikasi,
   uploadPublication.fields([{ name: "cover", maxCount: 1 }, { name: "pdf", maxCount: 1 }]),
   async (req: any, res) => {
     try {
-      const pub = await prisma.publication.findUnique({ where: { id: req.params.id } });
-      if (!pub || pub.format !== "WORKING_PAPER") return res.status(404).json({ message: "Working Paper tidak ditemukan" });
-      if (req.user.role === "PUBLIKASI_WRITER" && pub.authorId !== req.user.id) return res.status(403).json({ message: "Akses ditolak" });
       const files = req.files as any;
       const ratio = await uploadedCoverRatio(files?.cover?.[0]);
+      const versionDate = parseDate(req.body.versionDate, "versionDate", new Date())!;
+      if (req.body.changeSummary !== undefined && typeof req.body.changeSummary !== "string")
+        throw new PublicationRequestError("Ringkasan perubahan tidak valid", 422, { changeSummary: "Isi dengan teks" });
       const version = await prisma.$transaction(async tx => {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${pub.id}))`;
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${req.params.id}))`;
+        const pub = await tx.publication.findUnique({ where: { id: req.params.id } });
+        if (!pub || pub.format !== "WORKING_PAPER") throw new PublicationRequestError("Working Paper tidak ditemukan", 404);
+        if (req.user.role === "PUBLIKASI_WRITER" && pub.authorId !== req.user.id) throw new PublicationRequestError("Akses ditolak", 403);
         const last = await tx.publicationVersion.findFirst({ where: { publicationId: pub.id }, orderBy: { number: "desc" } });
         return tx.publicationVersion.create({ data: {
           publicationId: pub.id, number: (last?.number || 0) + 1,
-          versionDate: req.body.versionDate ? new Date(req.body.versionDate) : new Date(),
+          versionDate,
           coverImage: files?.cover?.[0]?.path || null, coverRatio: ratio,
           pdfUrl: files?.pdf?.[0]?.path || null,
-          changeSummary: req.body.changeSummary || null,
+          changeSummary: req.body.changeSummary?.trim() || null,
         } });
       });
       return res.status(201).json({ success: true, data: version });
-    } catch (err: any) { return res.status(500).json({ message: err.message }); }
+    } catch (err: any) {
+      if (err instanceof PublicationRequestError) return res.status(err.statusCode).json({ message: err.message, fields: err.fields });
+      return res.status(500).json({ message: err.message });
+    }
   });
 
 router.put("/:id/versions/:versionId", authenticate, requirePublikasi,
   uploadPublication.fields([{ name: "cover", maxCount: 1 }, { name: "pdf", maxCount: 1 }]),
   async (req: any, res) => {
     try {
-      const pub = await prisma.publication.findUnique({ where: { id: req.params.id } });
-      const current = await prisma.publicationVersion.findUnique({ where: { id: req.params.versionId } });
-      if (!pub || !current || current.publicationId !== pub.id || pub.format !== "WORKING_PAPER") return res.status(404).json({ message: "Versi tidak ditemukan" });
-      if (req.user.role === "PUBLIKASI_WRITER" && (pub.authorId !== req.user.id || req.body.publish === "true")) return res.status(403).json({ message: "Akses ditolak" });
-      if (current.isPublished) return res.status(409).json({ message: "Versi terbit bersifat permanen" });
       const files = req.files as any;
-      const coverRatio = files?.cover?.[0] ? await uploadedCoverRatio(files.cover[0]) : current.coverRatio;
-      const next = {
-        coverImage: files?.cover?.[0]?.path || current.coverImage,
-        coverRatio, pdfUrl: files?.pdf?.[0]?.path || current.pdfUrl,
-        versionDate: req.body.versionDate ? new Date(req.body.versionDate) : current.versionDate,
-        changeSummary: req.body.changeSummary !== undefined ? req.body.changeSummary : current.changeSummary,
-      };
-      if (req.body.publish !== "true") {
-        const saved = await prisma.publicationVersion.update({ where: { id: current.id }, data: next });
-        return res.json({ success: true, data: saved });
-      }
-      if (!next.coverImage || !next.pdfUrl || !coverRatioValid("WORKING_PAPER", next.coverRatio))
-        return res.status(422).json({ message: "Versi perlu cover A4 dan PDF", fields: { cover: "Cover A4 wajib", pdf: "PDF wajib" } });
-      if (current.number > 1 && !String(next.changeSummary || "").trim())
-        return res.status(422).json({ message: "Ringkasan perubahan wajib untuk versi berikutnya", fields: { changeSummary: "Ringkasan perubahan wajib" } });
-      const staged = pub.draftData && typeof pub.draftData === "object" ? pub.draftData as Record<string, any> : {};
-      // The version publish request carries the summary currently visible in
-      // the CMS form. Prefer it over the saved value/draft so the validation
-      // checks the editor's latest input rather than stale publication data.
-      const stagedUpdates = req.body.excerpt !== undefined
-        ? { ...staged, excerpt: req.body.excerpt || null }
-        : staged;
-      const proposed = { ...pub, ...stagedUpdates, hasCurrentVersion: true };
-      const errors = publicationValidation(proposed.format, proposed);
-      if (Object.keys(errors).length) return res.status(422).json({ message: "Lengkapi metadata sebelum terbit", fields: errors });
+      const uploadedRatio = await uploadedCoverRatio(files?.cover?.[0]);
+      const publish = req.body.publish === "true" || req.body.publish === true;
       const published = await prisma.$transaction(async tx => {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${pub.id}))`;
+        // Read and validate after locking: another editor may have published
+        // this version or saved new metadata while this request was uploading.
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${req.params.id}))`;
+        const pub = await tx.publication.findUnique({ where: { id: req.params.id } });
+        const current = await tx.publicationVersion.findUnique({ where: { id: req.params.versionId } });
+        if (!pub || !current || current.publicationId !== pub.id || pub.format !== "WORKING_PAPER") throw new PublicationRequestError("Versi tidak ditemukan", 404);
+        if (req.user.role === "PUBLIKASI_WRITER" && (pub.authorId !== req.user.id || publish)) throw new PublicationRequestError("Akses ditolak", 403);
+        if (current.isPublished) throw new PublicationRequestError("Versi terbit bersifat permanen", 409);
+        if (req.body.changeSummary !== undefined && typeof req.body.changeSummary !== "string")
+          throw new PublicationRequestError("Ringkasan perubahan tidak valid", 422, { changeSummary: "Isi dengan teks" });
+        const next = {
+          coverImage: files?.cover?.[0]?.path || current.coverImage,
+          coverRatio: files?.cover?.[0] ? uploadedRatio : current.coverRatio,
+          pdfUrl: files?.pdf?.[0]?.path || current.pdfUrl,
+          versionDate: parseDate(req.body.versionDate, "versionDate", current.versionDate)!,
+          changeSummary: req.body.changeSummary !== undefined ? req.body.changeSummary.trim() || null : current.changeSummary,
+        };
+        if (!publish) return tx.publicationVersion.update({ where: { id: current.id }, data: next });
+        const mediaErrors: Record<string, string> = {};
+        if (!next.coverImage || !coverRatioValid("WORKING_PAPER", next.coverRatio)) mediaErrors.cover = "Cover A4 wajib";
+        if (!next.pdfUrl) mediaErrors.pdf = "PDF wajib";
+        if (current.number > 1 && !String(next.changeSummary || "").trim()) mediaErrors.changeSummary = "Ringkasan perubahan wajib";
+        if (Object.keys(mediaErrors).length) throw new PublicationRequestError("Lengkapi berkas dan metadata versi", 422, mediaErrors);
+
+        const staged = pub.draftData && typeof pub.draftData === "object" && !Array.isArray(pub.draftData) ? pub.draftData as Record<string, any> : {};
+        const metadata = workingPaperMetadata(staged, req.body);
+        const publishedAt = parseDate(metadata.publishedAt, "publishedAt", pub.publishedAt || new Date());
+        const proposed = { ...pub, ...metadata, hasCurrentVersion: true };
+        const errors = publicationValidation("WORKING_PAPER", proposed);
+        if (Object.keys(errors).length) throw new PublicationRequestError("Lengkapi metadata sebelum terbit", 422, errors);
+        if (metadata.title !== undefined && metadata.title !== pub.title) metadata.slug = await makeSlug(metadata.title, pub.id, tx);
+
         await tx.publicationVersion.updateMany({ where: { publicationId: pub.id, isCurrent: true }, data: { isCurrent: false } });
         const version = await tx.publicationVersion.update({ where: { id: current.id }, data: { ...next, isPublished: true, isCurrent: true } });
         await tx.publication.update({ where: { id: pub.id }, data: {
-          ...stagedUpdates, status: "PUBLISHED", draftData: Prisma.DbNull,
-          publishedAt: pub.publishedAt || new Date(), coverImage: next.coverImage, pdfUrl: next.pdfUrl,
+          ...metadata, status: "PUBLISHED", draftData: Prisma.DbNull,
+          publishedAt, coverImage: next.coverImage, coverRatio: next.coverRatio, pdfUrl: next.pdfUrl,
         } });
         return version;
       });
       return res.json({ success: true, data: published });
-    } catch (err: any) { return res.status(500).json({ message: err.message }); }
+    } catch (err: any) {
+      if (err instanceof PublicationRequestError) return res.status(err.statusCode).json({ message: err.message, fields: err.fields });
+      return res.status(500).json({ message: err.message });
+    }
   });
 
 // ── POST /api/publications/submit ── (siapa pun yang login, langsung masuk antrian REVIEW)
@@ -370,11 +490,25 @@ router.get("/:slug", async (req, res) => {
   try {
     const pub = await prisma.publication.findFirst({
       where: { slug: req.params.slug, status: "PUBLISHED" },
-      include: {
-        author: { select: { id: true, name: true, avatar: true, } },
-        category: { select: { id: true, name: true, slug: true, color: true } },
-        tags: { include: { tag: { select: { id: true, name: true, slug: true } } } },
-        versions: { where: { isPublished: true }, orderBy: { number: "desc" } },
+      select: {
+        ...publicPublicationSelect,
+        versions: {
+          where: { isPublished: true },
+          orderBy: { number: "desc" },
+          select: {
+            id: true,
+            publicationId: true,
+            number: true,
+            versionDate: true,
+            coverImage: true,
+            coverRatio: true,
+            pdfUrl: true,
+            changeSummary: true,
+            isPublished: true,
+            isCurrent: true,
+            createdAt: true,
+          },
+        },
       },
     });
 
@@ -508,105 +642,112 @@ router.put("/:id",
   async (req: any, res) => {
     try {
       const files = req.files as any;
-      const existing = await prisma.publication.findUnique({ where: { id: req.params.id } });
-      if (!existing) return res.status(404).json({ message: "Tidak ditemukan" });
+      const uploadedRatio = await uploadedCoverRatio(files?.cover?.[0]);
+      const result = await prisma.$transaction(async tx => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${req.params.id}))`;
+        const existing = await tx.publication.findUnique({ where: { id: req.params.id } });
+        if (!existing) throw new PublicationRequestError("Tidak ditemukan", 404);
 
-      const isWriter = req.user.role === "PUBLIKASI_WRITER";
-      const editorRoles = ["SUPERADMIN", "SEKJEN", "PUBLIKASI_ADMIN", "PUBLIKASI_EDITOR"];
-      const isEditorPlus = editorRoles.includes(req.user.role);
+        const isWriter = req.user.role === "PUBLIKASI_WRITER";
+        const editorRoles = ["SUPERADMIN", "SEKJEN", "PUBLIKASI_ADMIN", "PUBLIKASI_EDITOR"];
+        const isEditorPlus = editorRoles.includes(req.user.role);
 
-      // Writer cuma boleh sentuh miliknya sendiri, dan cuma selama masih DRAFT.
-      if (isWriter && (existing.authorId !== req.user.id || existing.status !== "DRAFT")) {
-        return res.status(403).json({ message: "Kamu tidak punya akses untuk mengubah publikasi ini" });
-      }
-
-      const {
-        title, excerpt, content, abstract,
-        status: requestedStatus, isFeatured, categoryId,
-        articleSubtype, paperSubtype,
-        authors, keywords, topics, institutions,
-        volume, issue, year, doi, reviewers, citations, issn,
-      } = req.body;
-      const publicationDate = req.body.publishedAt ? new Date(req.body.publishedAt) : null;
-      if (publicationDate && Number.isNaN(publicationDate.getTime()))
-        return res.status(422).json({ message: "Tanggal terbit tidak valid", fields: { publishedAt: "Periksa tanggal terbit" } });
-
-      let data: any = {};
-
-      if (title && title !== existing.title) {
-        data.title = title;
-        data.slug = await makeSlug(title, req.params.id);
-      }
-      if (publicationDate) data.publishedAt = publicationDate;
-      if (excerpt !== undefined) data.excerpt = excerpt || null;
-      if (req.body.format === "PERSPECTIVE" && req.body.excerpt && String(req.body.excerpt).trim().split(/\s+/).length > 250)
-        return res.status(422).json({ message: "Ringkasan Perspective maksimal 250 kata", fields: { excerpt: "Ringkasan maksimal 250 kata" } });
-      if (content !== undefined) data.content = content || null;
-      if (abstract !== undefined) data.abstract = abstract || null;
-      if (files?.cover?.[0]?.path) data.coverImage = files.cover[0].path;
-      if (files?.cover?.[0]) data.coverRatio = await uploadedCoverRatio(files.cover[0]);
-      if (files?.pdf?.[0]?.path) data.pdfUrl = files.pdf[0].path;
-
-      if (req.body.format !== undefined) {
-        const chosenFormat = resolvedFormat(req.body);
-        data.format = chosenFormat;
-        data.type = typeForFormat(chosenFormat);
-        if (chosenFormat === "PERSPECTIVE") data.articleSubtype = "COMMENTARY";
-        if (chosenFormat === "POLICY_BRIEF") data.paperSubtype = "POLICY_BRIEF";
-        if (chosenFormat === "WORKING_PAPER") data.paperSubtype = "WORKING_PAPER";
-      }
-      Object.assign(data, formatData(req.body));
-
-      if (requestedStatus !== undefined) {
-        // Writer cuma boleh transisi ke DRAFT atau REVIEW.
-        data.status = isWriter && !["DRAFT", "REVIEW"].includes(requestedStatus)
-          ? existing.status
-          : requestedStatus;
-        if (data.status === "PUBLISHED" && !existing.publishedAt) {
-          data.publishedAt = new Date();
+        // Writer cuma boleh sentuh miliknya sendiri, dan cuma selama masih DRAFT.
+        if (isWriter && (existing.authorId !== req.user.id || existing.status !== "DRAFT")) {
+          throw new PublicationRequestError("Kamu tidak punya akses untuk mengubah publikasi ini", 403);
         }
-      }
 
-      // isFeatured cuma boleh diubah Editor ke atas.
-      if (isFeatured !== undefined && isEditorPlus) data.isFeatured = isFeatured === "true";
+        const {
+          title, excerpt, content, abstract,
+          status: requestedStatus, isFeatured, categoryId,
+          articleSubtype, paperSubtype,
+          authors, keywords, topics, institutions,
+          volume, issue, year, doi, reviewers, citations, issn,
+        } = req.body;
+        const publicationDate = parseDate(req.body.publishedAt, "publishedAt", null);
 
-      if (categoryId !== undefined) data.categoryId = categoryId || null;
-      if (articleSubtype !== undefined) data.articleSubtype = articleSubtype || null;
-      if (paperSubtype !== undefined) data.paperSubtype = paperSubtype || null;
-      if (authors !== undefined) data.authors = JSON.parse(authors);
-      if (keywords !== undefined) data.keywords = JSON.parse(keywords);
-      if (topics !== undefined) data.topics = parsePublicationTopics(topics);
-      if (institutions !== undefined) data.institutions = JSON.parse(institutions);
-      if (volume !== undefined) data.volume = volume ? parseInt(volume) : null;
-      if (issue !== undefined) data.issue = issue ? parseInt(issue) : null;
-      if (year !== undefined) data.year = year ? parseInt(year) : null;
-      if (doi !== undefined) data.doi = doi || null;
-      if (reviewers !== undefined) data.reviewers = JSON.parse(reviewers);
-      if (citations !== undefined) data.citations = JSON.parse(citations);
-      if (issn !== undefined) data.issn = issn || null;
+        let data: any = {};
 
-      if (existing.status === "PUBLISHED" && requestedStatus === "DRAFT") {
-        const draftData = { ...(existing.draftData as Record<string, any> || {}), ...data };
-        const saved = await prisma.publication.update({ where: { id: existing.id }, data: { draftData } });
-        return res.json({ success: true, data: { ...saved, ...draftData, status: "DRAFT" } });
-      }
-      if (requestedStatus === "PUBLISHED" && existing.draftData) {
-        data = { ...(existing.draftData as Record<string, any>), ...data };
-      }
-      if (requestedStatus === "PUBLISHED") {
-        const proposed = { ...existing, ...data, hasCurrentVersion: !!(await prisma.publicationVersion.findFirst({ where: { publicationId: existing.id, isCurrent: true, isPublished: true } })) };
-        const errors = publicationValidation(proposed.format, proposed);
-        if (Object.keys(errors).length) return res.status(422).json({ message: "Lengkapi kolom publikasi sebelum terbit", fields: errors });
-        data.draftData = Prisma.DbNull;
-      }
+        if (typeof title === "string" && title.trim()) {
+          data.title = title;
+          data.slug = title !== existing.title ? await makeSlug(title, req.params.id, tx) : existing.slug;
+        }
+        if (publicationDate) data.publishedAt = publicationDate;
+        else if (req.body.publishedAt === "" && (req.body.format || existing.format) === "WORKING_PAPER") {
+          // Clearing the date in an editorial draft means automatic/default date,
+          // without erasing the date on the already published record.
+          data.publishedAt = existing.status === "PUBLISHED" && requestedStatus !== "DRAFT" ? existing.publishedAt : null;
+        }
+        if (excerpt !== undefined) data.excerpt = excerpt || null;
+        if (req.body.format === "PERSPECTIVE" && req.body.excerpt && String(req.body.excerpt).trim().split(/\s+/).length > 250)
+          throw new PublicationRequestError("Ringkasan Perspective maksimal 250 kata", 422, { excerpt: "Ringkasan maksimal 250 kata" });
+        if (content !== undefined) data.content = content || null;
+        if (abstract !== undefined) data.abstract = abstract || null;
+        if (files?.cover?.[0]?.path) data.coverImage = files.cover[0].path;
+        if (files?.cover?.[0]) data.coverRatio = uploadedRatio;
+        if (files?.pdf?.[0]?.path) data.pdfUrl = files.pdf[0].path;
 
-      const updated = await prisma.publication.update({
-        where: { id: req.params.id },
-        data,
+        if (req.body.format !== undefined) {
+          const chosenFormat = resolvedFormat(req.body);
+          data.format = chosenFormat;
+          data.type = typeForFormat(chosenFormat);
+          if (chosenFormat === "PERSPECTIVE") data.articleSubtype = "COMMENTARY";
+          if (chosenFormat === "POLICY_BRIEF") data.paperSubtype = "POLICY_BRIEF";
+          if (chosenFormat === "WORKING_PAPER") data.paperSubtype = "WORKING_PAPER";
+        }
+        Object.assign(data, formatData(req.body));
+
+        if (requestedStatus !== undefined) {
+          // Writer cuma boleh transisi ke DRAFT atau REVIEW.
+          data.status = isWriter && !["DRAFT", "REVIEW"].includes(requestedStatus)
+            ? existing.status
+            : requestedStatus;
+          if (data.status === "PUBLISHED" && !existing.publishedAt && !publicationDate) {
+            data.publishedAt = new Date();
+          }
+        }
+
+        // isFeatured cuma boleh diubah Editor ke atas.
+        if (isFeatured !== undefined && isEditorPlus) data.isFeatured = isFeatured === "true";
+
+        if (categoryId !== undefined) data.categoryId = categoryId || null;
+        if (articleSubtype !== undefined) data.articleSubtype = articleSubtype || null;
+        if (paperSubtype !== undefined) data.paperSubtype = paperSubtype || null;
+        if (authors !== undefined) data.authors = JSON.parse(authors);
+        if (keywords !== undefined) data.keywords = JSON.parse(keywords);
+        if (topics !== undefined) data.topics = parsePublicationTopics(topics);
+        if (institutions !== undefined) data.institutions = JSON.parse(institutions);
+        if (volume !== undefined) data.volume = volume ? parseInt(volume) : null;
+        if (issue !== undefined) data.issue = issue ? parseInt(issue) : null;
+        if (year !== undefined) data.year = year ? parseInt(year) : null;
+        if (doi !== undefined) data.doi = doi || null;
+        if (reviewers !== undefined) data.reviewers = JSON.parse(reviewers);
+        if (citations !== undefined) data.citations = JSON.parse(citations);
+        if (issn !== undefined) data.issn = issn || null;
+
+        if (existing.status === "PUBLISHED" && requestedStatus === "DRAFT") {
+          const draftData = { ...(existing.draftData as Record<string, any> || {}), ...data };
+          const saved = await tx.publication.update({ where: { id: existing.id }, data: { draftData } });
+          return { ...saved, ...draftData, status: "DRAFT" };
+        }
+        if (requestedStatus === "PUBLISHED" && existing.draftData) {
+          data = { ...(existing.draftData as Record<string, any>), ...data };
+        }
+        if (requestedStatus === "PUBLISHED") {
+          const proposed = { ...existing, ...data, hasCurrentVersion: !!(await tx.publicationVersion.findFirst({ where: { publicationId: existing.id, isCurrent: true, isPublished: true } })) };
+          const errors = publicationValidation(proposed.format, proposed);
+          if (Object.keys(errors).length) throw new PublicationRequestError("Lengkapi kolom publikasi sebelum terbit", 422, errors);
+          data.draftData = Prisma.DbNull;
+        }
+
+        return tx.publication.update({
+          where: { id: req.params.id },
+          data,
+        });
       });
-
-      res.json({ success: true, data: updated });
+      res.json({ success: true, data: result });
     } catch (err: any) {
+      if (err instanceof PublicationRequestError) return res.status(err.statusCode).json({ message: err.message, fields: err.fields });
       res.status(500).json({ message: err.message });
     }
   }

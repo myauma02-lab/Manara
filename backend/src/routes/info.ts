@@ -1,7 +1,10 @@
 import { Router } from "express";
+import { InfoStatus, InfoType } from "@prisma/client";
 import { prisma } from "../utils/prisma";
 import { authenticate, requireEditor } from "../middleware/auth";
-import { uploadImage } from "../middleware/upload";
+import { uploadInfo } from "../middleware/upload";
+import { AppError } from "../middleware/errorHandler";
+import { withInfoMedia } from "../services/infoMedia";
 import slugify from "slugify";
 
 const router = Router();
@@ -81,7 +84,8 @@ router.get("/counts", async (_req, res) => {
 });
 
 // ── GET /api/info/admin/all — admin ─────────────────
-router.get("/admin/all", authenticate, async (req, res) => {
+router.get("/admin/all", authenticate, requireEditor, async (req, res) => {
+  res.set("Cache-Control", "private, no-store");
   try {
     const { type, status, search, limit = "50", page = "1" } = req.query as any;
     const where: any = {};
@@ -103,11 +107,22 @@ router.get("/admin/all", authenticate, async (req, res) => {
   }
 });
 
+router.get("/admin/:id", authenticate, requireEditor, async (req, res) => {
+  res.set("Cache-Control", "private, no-store");
+  try {
+    const item = await prisma.infoItem.findUnique({ where: { id: req.params.id } });
+    if (!item) return res.status(404).json({ message: "Tidak ditemukan" });
+    return res.json({ success: true, data: item });
+  } catch {
+    return res.status(500).json({ message: "Gagal memuat konten" });
+  }
+});
+
 // ── GET /api/info/:slug ──────────────────────────────
 router.get("/:slug", async (req, res) => {
   try {
     const item = await (prisma as any).infoItem.findFirst({
-      where: { OR: [{ slug: req.params.slug }, { id: req.params.slug }] },
+      where: { status: "PUBLISHED", OR: [{ slug: req.params.slug }, { id: req.params.slug }] },
     });
     if (!item) return res.status(404).json({ message: "Tidak ditemukan" });
 
@@ -125,58 +140,63 @@ router.get("/:slug", async (req, res) => {
 // ── POST /api/info — admin ───────────────────────────
 router.post("/",
   authenticate, requireEditor,
-  uploadImage("info").fields([{ name: "cover", maxCount: 1 }, { name: "file", maxCount: 1 }]),
+  uploadInfo,
   async (req: any, res) => {
     try {
-      const {
-        type, title, excerpt, content, status,
-        isFeatured, isHighlight, tags,
-        source, externalUrl,
-        awardGiver, awardYear, awardCategory,
-        issueNumber, issueYear,
-        eventDate, eventEndDate, eventLocation, eventType,
-      } = req.body;
+      const item = await withInfoMedia(req, async media => {
+        const {
+          type, title, excerpt, content, status,
+          isFeatured, isHighlight, tags,
+          source, externalUrl,
+          awardGiver, awardYear, awardCategory,
+          issueNumber, issueYear,
+          eventDate, eventEndDate, eventLocation, eventType,
+        } = req.body;
 
-      if (!title || !type) return res.status(400).json({ message: "Judul dan tipe wajib diisi" });
+        if (typeof title !== "string" || !title.trim() || !Object.values(InfoType).includes(type)) {
+          throw new AppError("Judul dan tipe wajib diisi dengan benar", 400);
+        }
+        if (status !== undefined && !Object.values(InfoStatus).includes(status)) {
+          throw new AppError("Status konten tidak valid", 400);
+        }
 
-      const slug = await makeSlug(title);
-      const files = req.files as any;
-
-      const item = await (prisma as any).infoItem.create({
-        data: {
-          type,
-          slug,
-          title,
-          excerpt: excerpt || null,
-          content: content || null,
-          status: status || "DRAFT",
-          isFeatured: isFeatured === "true",
-          isHighlight: isHighlight === "true",
-          publishedAt: status === "PUBLISHED" ? new Date() : null,
-          coverImage: files?.cover?.[0]?.path || null,
-          fileUrl: files?.file?.[0]?.path || null,
-          tags: tags ? JSON.parse(tags) : [],
-          // NEWS
-          source: source || null,
-          externalUrl: externalUrl || null,
-          // AWARD
-          awardGiver: awardGiver || null,
-          awardYear: awardYear ? parseInt(awardYear) : null,
-          awardCategory: awardCategory || null,
-          // MAGAZINE
-          issueNumber: issueNumber || null,
-          issueYear: issueYear ? parseInt(issueYear) : null,
-          // AGENDA
-          eventDate: eventDate ? new Date(eventDate) : null,
-          eventEndDate: eventEndDate ? new Date(eventEndDate) : null,
-          eventLocation: eventLocation || null,
-          eventType: eventType || null,
-        },
+        const slug = await makeSlug(title);
+        return prisma.infoItem.create({
+          data: {
+            type,
+            slug,
+            title,
+            excerpt: excerpt || null,
+            content: content || null,
+            status: status || "DRAFT",
+            isFeatured: isFeatured === "true",
+            isHighlight: isHighlight === "true",
+            publishedAt: status === "PUBLISHED" ? new Date() : null,
+            coverImage: media.coverImage || null,
+            fileUrl: media.fileUrl || null,
+            tags: tags ? JSON.parse(tags) : [],
+            // NEWS
+            source: source || null,
+            externalUrl: externalUrl || null,
+            // AWARD
+            awardGiver: awardGiver || null,
+            awardYear: awardYear ? parseInt(awardYear) : null,
+            awardCategory: awardCategory || null,
+            // MAGAZINE
+            issueNumber: issueNumber || null,
+            issueYear: issueYear ? parseInt(issueYear) : null,
+            // AGENDA
+            eventDate: eventDate ? new Date(eventDate) : null,
+            eventEndDate: eventEndDate ? new Date(eventEndDate) : null,
+            eventLocation: eventLocation || null,
+            eventType: eventType || null,
+          },
+        });
       });
 
       res.status(201).json({ success: true, data: item });
-    } catch (err: any) {
-      res.status(500).json({ message: err.message });
+    } catch (err) {
+      res.status(err instanceof AppError ? err.statusCode : 500).json({ message: err instanceof AppError ? err.message : "Gagal menyimpan konten atau media" });
     }
   }
 );
@@ -184,42 +204,58 @@ router.post("/",
 // ── PUT /api/info/:id — admin ────────────────────────
 router.put("/:id",
   authenticate, requireEditor,
-  uploadImage("info").fields([{ name: "cover", maxCount: 1 }, { name: "file", maxCount: 1 }]),
+  uploadInfo,
   async (req: any, res) => {
     try {
-      const existing = await (prisma as any).infoItem.findUnique({ where: { id: req.params.id } });
-      if (!existing) return res.status(404).json({ message: "Tidak ditemukan" });
+      const updated = await withInfoMedia(req, async media => {
+        const existing = await prisma.infoItem.findUnique({ where: { id: req.params.id } });
+        if (!existing) throw new AppError("Tidak ditemukan", 404);
 
-      const files = req.files as any;
-      const data: any = { ...req.body };
+        // Only editor-controlled metadata is accepted. File URLs are set by the
+        // upload service, or explicitly removed, and otherwise remain unchanged.
+        const data: any = {};
+        const textFields = ["excerpt", "content", "source", "externalUrl", "awardGiver", "awardCategory", "issueNumber", "eventLocation", "eventType"];
+        for (const field of textFields) {
+          if (req.body[field] !== undefined) data[field] = req.body[field] || null;
+        }
+        if (req.body.title !== undefined) {
+          if (typeof req.body.title !== "string" || !req.body.title.trim()) throw new AppError("Judul wajib diisi", 400);
+          data.title = req.body.title.trim();
+        }
+        if (req.body.status !== undefined) {
+          if (!Object.values(InfoStatus).includes(req.body.status)) throw new AppError("Status konten tidak valid", 400);
+          data.status = req.body.status;
+        }
 
-      if (req.body.title && req.body.title !== existing.title) {
-        data.slug = await makeSlug(req.body.title, req.params.id);
-      }
-      if (files?.cover?.[0]?.path) data.coverImage = files.cover[0].path;
-      if (files?.file?.[0]?.path) data.fileUrl = files.file[0].path;
-      if (data.isFeatured !== undefined) data.isFeatured = data.isFeatured === "true";
-      if (data.isHighlight !== undefined) data.isHighlight = data.isHighlight === "true";
-      if (data.tags) data.tags = JSON.parse(data.tags);
-      if (data.awardYear) data.awardYear = parseInt(data.awardYear);
-      if (data.issueYear) data.issueYear = parseInt(data.issueYear);
-      if (data.eventDate) data.eventDate = new Date(data.eventDate);
-      if (data.eventEndDate) data.eventEndDate = new Date(data.eventEndDate);
-      if (data.status === "PUBLISHED" && !existing.publishedAt) {
-        data.publishedAt = new Date();
-      }
+        if (data.title && data.title !== existing.title) {
+          data.slug = await makeSlug(data.title, req.params.id);
+        }
+        if (req.body.removeCover === "true") data.coverImage = null;
+        if (req.body.removeFile === "true") data.fileUrl = null;
+        Object.assign(data, media);
+        for (const field of ["isFeatured", "isHighlight"]) {
+          if (req.body[field] !== undefined) data[field] = req.body[field] === "true" || req.body[field] === true;
+        }
+        if (req.body.tags !== undefined) data.tags = typeof req.body.tags === "string" ? JSON.parse(req.body.tags) : req.body.tags;
+        for (const field of ["awardYear", "issueYear"]) {
+          if (req.body[field] !== undefined) data[field] = req.body[field] ? parseInt(req.body[field]) : null;
+        }
+        for (const field of ["eventDate", "eventEndDate", "publishedAt"]) {
+          if (req.body[field] !== undefined) data[field] = req.body[field] ? new Date(req.body[field]) : null;
+        }
+        if (data.status === "PUBLISHED" && !existing.publishedAt) {
+          data.publishedAt = new Date();
+        }
 
-      // Hapus field yang tidak ada di model
-      delete data.type; // type tidak boleh diubah setelah dibuat
-
-      const updated = await (prisma as any).infoItem.update({
-        where: { id: req.params.id },
-        data,
+        return prisma.infoItem.update({
+          where: { id: req.params.id },
+          data,
+        });
       });
 
       res.json({ success: true, data: updated });
-    } catch (err: any) {
-      res.status(500).json({ message: err.message });
+    } catch (err) {
+      res.status(err instanceof AppError ? err.statusCode : 500).json({ message: err instanceof AppError ? err.message : "Gagal menyimpan konten atau media" });
     }
   }
 );

@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { prisma } from "../utils/prisma";
-import { authenticate } from "../middleware/auth";
+import { authenticate, requireHR } from "../middleware/auth";
 import {
   sendContactConfirmation,
 } from "../services/emailService";
@@ -49,11 +49,22 @@ router.post("/", async (req, res) => {
   }
 });
 
-// GET /api/waitlist — list waitlist (admin)
-router.get("/", authenticate, async (_req, res) => {
+// GET /api/waitlist — list waitlist (HR dan pimpinan)
+router.get("/", authenticate, requireHR, async (_req, res) => {
+  res.set("Cache-Control", "private, no-store");
   try {
-    const entries = await (prisma as any).waitlistEntry.findMany({
+    const entries = await prisma.waitlistEntry.findMany({
       orderBy: { createdAt: "desc" },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        phone: true,
+        interest: true,
+        message: true,
+        source: true,
+        createdAt: true,
+      },
     });
     res.json({
       success: true,
@@ -65,10 +76,10 @@ router.get("/", authenticate, async (_req, res) => {
   }
 });
 
-// DELETE /api/waitlist/:id — hapus entry (admin)
-router.delete("/:id", authenticate, async (req, res) => {
+// DELETE /api/waitlist/:id — hapus entry (HR dan pimpinan)
+router.delete("/:id", authenticate, requireHR, async (req, res) => {
   try {
-    await (prisma as any).waitlistEntry.delete({ where: { id: req.params.id } });
+    await prisma.waitlistEntry.delete({ where: { id: req.params.id } });
     res.json({ success: true });
   } catch (err: any) {
     res.status(500).json({ message: err.message });

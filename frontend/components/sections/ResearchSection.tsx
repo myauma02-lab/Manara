@@ -2,14 +2,14 @@ import { serverPublicationsApi } from "@/lib/server-api";
 import Link from "next/link";
 
 export default async function ResearchSection() {
-  const [paperData, articleData] = await Promise.all([
+  const result = await Promise.all([
     serverPublicationsApi.list({ type: "PAPER", limit: "4" }),
     serverPublicationsApi.list({ type: "ARTICLE", limit: "4" }),
-  ]);
-  const papers = [...(paperData || []), ...(articleData || [])]
+  ]).catch(() => null);
+  const papers = (result ? result.flat() : [])
     .sort((a, b) => new Date(b.publishedAt || b.createdAt).getTime() - new Date(a.publishedAt || a.createdAt).getTime())
     .slice(0, 4);
-  const isEmpty = papers.length === 0;
+  const isEmpty = result !== null && papers.length === 0;
 
   const TYPE_STYLE: Record<string, { color: string; label: string }> = {
     PAPER: { color: "#3F6F6A", label: "Paper" },
@@ -42,6 +42,7 @@ export default async function ResearchSection() {
         </div>
 
         {/* Empty state */}
+        {result === null && <p role="status" style={{ color: "var(--color-muted)", padding: "32px 0" }}>Daftar publikasi sementara tidak dapat dimuat. Silakan coba lagi nanti.</p>}
         {isEmpty && (
           <div style={{ background: "#0F2830", borderRadius: "4px", padding: "64px", textAlign: "center", border: "1px solid rgba(38,108,135,0.1)" }}>
             <p style={{ fontFamily: "Georgia,serif", fontSize: "22px", fontWeight: 300, fontStyle: "italic", color: "rgba(238,244,246,0.5)", marginBottom: "12px" }}>

@@ -119,12 +119,12 @@ export default async function InfoDetailPage({ params }: PageProps) {
             <div className="prose" dangerouslySetInnerHTML={{ __html: sanitizeRichText(item.content) }} />
           )}
 
-          {/* Download PDF untuk magazine */}
-          {item.type === "MAGAZINE" && item.fileUrl && (
+          {/* Published attachment */}
+          {item.fileUrl && (
             <div style={{ marginTop: "32px" }}>
               <a href={item.fileUrl} target="_blank" rel="noopener noreferrer"
                 style={{ display: "inline-flex", alignItems: "center", gap: "10px", background: config.color, color: "#fff", padding: "13px 28px", borderRadius: "2px", textDecoration: "none", fontSize: "13px", fontWeight: 500, letterSpacing: "0.06em", textTransform: "uppercase" }}>
-                📄 Baca / Unduh Majalah
+                {item.type === "MAGAZINE" ? "Baca / Unduh Majalah" : "Buka Lampiran PDF"}
               </a>
             </div>
           )}

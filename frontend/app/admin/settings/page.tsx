@@ -30,6 +30,13 @@ const SERVICE_FIELDS = [
   { key: "event_hero_title", label: "Event — Hero Title", type: "text" },
 ];
 
+// The general form must not overwrite hero images, service, or internal settings
+// that are managed independently in other CMS sections.
+const GENERAL_SETTING_KEYS = new Set([
+  ...WEBSITE_FIELDS.map(field => field.key),
+  "site_name", "site_email", "site_phone", "social_linkedin",
+]);
+
 type Tab = "website" | "ilustrasi" | "sosial" | "layanan";
 
 export default function AdminSettingsPage() {
@@ -47,7 +54,10 @@ export default function AdminSettingsPage() {
   const handleSaveGeneral = async () => {
     setSaving(true);
     try {
-      await settingsApi.bulkUpdate(settings);
+      const generalSettings = Object.fromEntries(
+        Object.entries(settings).filter(([key]) => GENERAL_SETTING_KEYS.has(key))
+      );
+      await settingsApi.bulkUpdate(generalSettings);
       setSaved(true);
       setTimeout(() => setSaved(false), 3000);
     } catch { alert("Gagal menyimpan"); }

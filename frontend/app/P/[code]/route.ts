@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
+import { ServerApiError, serverPublicationsApi } from "../../../lib/server-api";
 
 type PublicationType = "ARTICLE" | "PAPER" | "JOURNAL";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "https://api.manarainstitute.id/api";
 const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || "https://www.manarainstitute.id").replace(/\/$/, "");
 export const dynamic = "force-dynamic";
 
@@ -12,6 +12,10 @@ const canonicalPath: Record<PublicationType, (slug: string) => string> = {
   JOURNAL: slug => `/publikasi/journal/${encodeURIComponent(slug)}`,
 };
 
+function notFoundResponse() {
+  return new NextResponse("Not Found", { status: 404, headers: { "Cache-Control": "no-store" } });
+}
+
 export async function GET(
   _request: Request,
   { params }: { params: Promise<{ code: string }> }
@@ -19,27 +23,21 @@ export async function GET(
   const { code: rawCode } = await params;
   const code = rawCode.toUpperCase();
   if (!/^MNR-[A-Z]{2,5}-\d{4,}$/.test(code)) {
-    return new NextResponse("Not Found", { status: 404 });
+    return notFoundResponse();
   }
 
   try {
-    const response = await fetch(
-      `${API_URL}/publications/code/${encodeURIComponent(code)}`,
-      { cache: "no-store" }
-    );
-    if (!response.ok) return new NextResponse("Not Found", { status: 404 });
-
-    const payload = await response.json();
-    const publication = payload?.data as { type?: PublicationType; slug?: string } | undefined;
-    if (!publication?.slug || !publication.type || !canonicalPath[publication.type]) {
-      return new NextResponse("Not Found", { status: 404 });
-    }
+    const publication = await serverPublicationsApi.byCode(code);
+    if (!publication) return notFoundResponse();
 
     return NextResponse.redirect(
       new URL(canonicalPath[publication.type](publication.slug), SITE_URL),
       308
     );
-  } catch {
-    return new NextResponse("Publication lookup unavailable", { status: 502 });
+  } catch (error) {
+    return new NextResponse("Layanan publikasi sementara tidak tersedia. Silakan coba kembali.", {
+      status: error instanceof ServerApiError ? error.status : 502,
+      headers: { "Cache-Control": "no-store", "Retry-After": "60", "Content-Type": "text/plain; charset=utf-8" },
+    });
   }
 }

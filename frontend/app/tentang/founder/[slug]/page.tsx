@@ -24,9 +24,10 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 export default async function FounderDetailPage({ params }: PageProps) {
   const { slug } = await params;
   const founder = await serverFoundersApi.detail(slug);
-  const publications = founder
-    ? await serverPublicationsApi.list({ author: founder.id, limit: "6" }) || []
+  const publicationResult = founder
+    ? await serverPublicationsApi.list({ author: founder.id, limit: "6" }).catch(() => null)
     : [];
+  const publications = publicationResult || [];
 
   if (!founder) return (
     <main>
@@ -218,10 +219,10 @@ export default async function FounderDetailPage({ params }: PageProps) {
               ) : (
                 <div style={{ background: "#fff", border: "1px solid rgba(38,108,135,0.1)", borderRadius: "4px", padding: "48px", textAlign: "center" }}>
                   <p style={{ fontFamily: "Georgia,serif", fontSize: "20px", fontWeight: 300, color: "#7A9AA5", marginBottom: "8px" }}>
-                    Publikasi segera hadir.
+                    {publicationResult === null ? "Publikasi sementara tidak dapat dimuat." : "Publikasi segera hadir."}
                   </p>
                   <p style={{ fontSize: "14px", fontWeight: 300, color: "#B8CDD2", lineHeight: 1.7 }}>
-                    Halaman profil ini akan dilengkapi dengan publikasi, karya, dan riset yang pernah ditulis.
+                    {publicationResult === null ? "Silakan coba kembali beberapa saat lagi." : "Halaman profil ini akan dilengkapi dengan publikasi, karya, dan riset yang pernah ditulis."}
                   </p>
                 </div>
               )}

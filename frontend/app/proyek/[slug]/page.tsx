@@ -28,7 +28,7 @@ export default async function ProyekDetailPage({ params }: PageProps) {
   const project = await serverProjectsApi.detail(slug);
   const [relatedPubsData, relatedData] = project
     ? await Promise.all([
-        Promise.all((project.relatedPubs || []).slice(0, 3).map((pubSlug: string) => serverPublicationsApi.detail(pubSlug))),
+        Promise.all((project.relatedPubs || []).slice(0, 3).map((pubSlug: string) => serverPublicationsApi.detail(pubSlug))).catch(() => null),
         serverProjectsApi.list(project.category ? { category: project.category, limit: "4" } : { limit: "4" }),
       ])
     : [[], []];
@@ -198,6 +198,7 @@ export default async function ProyekDetailPage({ params }: PageProps) {
               )}
 
               {/* Publikasi terkait */}
+                {relatedPubsData === null && <p role="status" style={{ color: "#7A9AA5", marginBottom: 24 }}>Publikasi terkait sementara tidak dapat dimuat.</p>}
               {relatedPubs.length > 0 && (
                 <div style={{ marginBottom: "32px" }}>
                   <p style={{ fontSize: "11px", fontWeight: 500, letterSpacing: "0.1em", textTransform: "uppercase", color: "#B8CDD2", marginBottom: "14px" }}>

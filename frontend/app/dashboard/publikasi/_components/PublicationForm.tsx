@@ -25,6 +25,7 @@ const FORMATS: { value: Format; label: string; hint: string }[] = [
 ];
 const TYPE: Record<Format, PubType> = { EDITORIAL_NOTE: "ARTICLE", RESEARCH_PAPER: "PAPER", PERSPECTIVE: "ARTICLE", POLICY_BRIEF: "PAPER", WORKING_PAPER: "PAPER", JOURNAL: "JOURNAL" };
 const FIELDS = ["title", "excerpt", "department", "attribution", "imageCredit", "authorAffiliation", "argumentSummary", "abstract", "content", "policyProblem", "decisionMakers", "executiveSummary", "evidence", "policyOptions", "implementationNotes", "seriesNumber", "feedbackUrl", "followUpResearchUrl", "dataUrl"] as const;
+const WORKING_PAPER_METADATA_FIELDS = ["title", "excerpt", "department", "abstract", "seriesNumber", "feedbackUrl", "followUpResearchUrl"] as const;
 type Field = typeof FIELDS[number];
 const INPUT: React.CSSProperties = { width: "100%", boxSizing: "border-box", padding: "11px 13px", border: "1px solid #c9d9df", borderRadius: 5, color: "#173642", background: "white", font: "inherit" };
 const PANEL: React.CSSProperties = { background: "#fff", border: "1px solid #dce6e8", borderRadius: 8, padding: "clamp(16px,3vw,28px)", marginBottom: 18 };
@@ -131,7 +132,7 @@ export default function PublicationForm({ type, id, basePath, initialFormat }: {
       fd.append("topics", JSON.stringify(topics)); fd.append("authors", JSON.stringify(lines(authors)));
       fd.append("keywords", JSON.stringify(lines(keywords)));
       fd.append("citations", JSON.stringify(citations.split("\n").map(item => item.trim()).filter(Boolean)));
-      if (publishedAt) fd.append("publishedAt", publishedAt);
+      if (publishedAt || format === "WORKING_PAPER") fd.append("publishedAt", publishedAt);
       fd.append("imageFocusX", String(imageFocusX)); fd.append("imageFocusY", String(imageFocusY));
       fd.append("references", JSON.stringify(lines(references)));
       fd.append("attachments", JSON.stringify(lines(attachments)));
@@ -152,8 +153,10 @@ export default function PublicationForm({ type, id, basePath, initialFormat }: {
     try {
       const fd = new FormData(); fd.append("versionDate", versionDate); fd.append("changeSummary", changeSummary);
       if (versionCover) fd.append("cover", versionCover); if (versionPdf) fd.append("pdf", versionPdf);
-      await publicationsApi.createVersion(id, fd); setVersionCover(null); setVersionPdf(null); setChangeSummary(""); await load();
-    } catch (error: any) { setErrors({ general: error.response?.data?.message || "Gagal menambah versi" }); }
+      const { data } = await publicationsApi.createVersion(id, fd);
+      setVersions(previous => [...previous, data.data].sort((a, b) => b.number - a.number));
+      setVersionCover(null); setVersionPdf(null); setChangeSummary("");
+    } catch (error: any) { setErrors({ general: error.response?.data?.message || "Gagal menambah versi", ...(error.response?.data?.fields || {}) }); }
     finally { setBusy(false); }
   };
   const changeVersion = (versionId: string, patch: VersionEdit) =>
@@ -163,9 +166,11 @@ export default function PublicationForm({ type, id, basePath, initialFormat }: {
     const fd = new FormData();
     if (publish) {
       fd.append("publish", "true");
-      // The version endpoint also validates publication metadata. Include the
-      // current card summary so edits visible in this form are not lost.
-      fd.append("excerpt", form.excerpt);
+      // Publish the metadata currently visible in the form together with the version.
+      WORKING_PAPER_METADATA_FIELDS.forEach(key => fd.append(key, form[key]));
+      fd.append("authors", JSON.stringify(lines(authors)));
+      fd.append("topics", JSON.stringify(topics));
+      fd.append("publishedAt", publishedAt);
     }
     if (edit.date) fd.append("versionDate", edit.date);
     if (edit.summary !== undefined) fd.append("changeSummary", edit.summary);
@@ -176,9 +181,10 @@ export default function PublicationForm({ type, id, basePath, initialFormat }: {
   const saveVersion = async (versionId: string) => {
     if (!id) return;
     setBusy(true); setErrors({});
-    try { await publicationsApi.updateVersion(id, versionId, versionPayload(versionId, false));
-      setVersionEdits(previous => { const next = { ...previous }; delete next[versionId]; return next; }); await load(); }
-    catch (error: any) { setErrors({ general: error.response?.data?.message || "Versi belum dapat disimpan" }); }
+    try { const { data } = await publicationsApi.updateVersion(id, versionId, versionPayload(versionId, false));
+      setVersions(previous => previous.map(version => version.id === versionId ? data.data : version));
+      setVersionEdits(previous => { const next = { ...previous }; delete next[versionId]; return next; }); }
+    catch (error: any) { setErrors({ general: error.response?.data?.message || "Versi belum dapat disimpan", ...(error.response?.data?.fields || {}) }); }
     finally { setBusy(false); }
   };
   const publishVersion = async (versionId: string) => {
@@ -214,7 +220,7 @@ export default function PublicationForm({ type, id, basePath, initialFormat }: {
       {format === "PERSPECTIVE" && <small style={{ display: "block", marginTop: -12, marginBottom: 18, color: form.excerpt.trim() && form.excerpt.trim().split(/\s+/).length > 250 ? "#bd3030" : "#667d86" }}>{form.excerpt.trim() ? form.excerpt.trim().split(/\s+/).length : 0}/250 kata</small>}
       <label style={{ display: "block", marginBottom: 18 }}>Tanggal terbit
         <input type="date" value={publishedAt} onChange={event => setPublishedAt(event.target.value)} style={INPUT} />
-        <small style={{ display: "block", color: "#667d86" }}>Kosongkan untuk memakai tanggal terbit otomatis.</small>
+        <small style={{ display: "block", color: "#667d86" }}>Kosongkan untuk mempertahankan tanggal terbit sebelumnya, atau memakai tanggal otomatis saat pertama terbit.</small>
         {errors.publishedAt && <small style={{ display: "block", color: "#bd3030" }}>{errors.publishedAt}</small>}
       </label>
       <label style={{ display: "block", marginBottom: 18 }}>Departemen
@@ -269,13 +275,16 @@ export default function PublicationForm({ type, id, basePath, initialFormat }: {
       {["RESEARCH_PAPER", "POLICY_BRIEF", "PERSPECTIVE"].includes(format) && <label style={{ display: "block", marginTop: 18 }}>PDF untuk diunduh<input type="file" accept="application/pdf" onChange={e => setPdf(e.target.files?.[0] || null)} style={INPUT} /></label>}
     </section>
     {format === "WORKING_PAPER" && <section style={PANEL}><h2>Versi Working Paper</h2>
+      <p style={{ color: "#667d86" }}>Menyimpan draf versi tidak mengubah metadata publikasi. Simpan draf publikasi agar metadata tersimpan, atau gunakan Terbitkan versi ini untuk menerbitkan versi beserta metadata yang sedang diisi.</p>
       {!id && <p>Simpan draf terlebih dahulu, lalu tambahkan versi.</p>}
       {id && <><label>Tanggal versi<input type="date" value={versionDate} onChange={e => setVersionDate(e.target.value)} style={INPUT} /></label>
+        {errors.versionDate && <small style={{ display: "block", color: "#bd3030" }}>{errors.versionDate}</small>}
         <label>Cover A4<ImageCropInput aspectRatio={1 / Math.sqrt(2)} onCropped={setVersionCover} inputStyle={INPUT} /></label>
         <label>PDF versi<input type="file" accept="application/pdf" onChange={e => setVersionPdf(e.target.files?.[0] || null)} style={INPUT} /></label>
         {errors.cover && <small style={{ display: "block", color: "#bd3030" }}>{errors.cover}</small>}
         {errors.pdf && <small style={{ display: "block", color: "#bd3030" }}>{errors.pdf}</small>}
         <label>Ringkasan perubahan · wajib mulai versi 2<textarea value={changeSummary} onChange={e => setChangeSummary(e.target.value)} style={INPUT} /></label>
+        {errors.changeSummary && <small style={{ display: "block", color: "#bd3030" }}>{errors.changeSummary}</small>}
         <button type="button" disabled={busy} onClick={addVersion}>Simpan versi sebagai draf</button>
         {errors.versions && <small style={{ color: "#bd3030" }}>{errors.versions}</small>}
         <ol>{versions.map(version => <li key={version.id} style={{ margin: "14px 0" }}>

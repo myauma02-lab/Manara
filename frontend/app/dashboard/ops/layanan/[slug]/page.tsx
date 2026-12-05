@@ -72,7 +72,7 @@ export default function EditLayananPage() {
   if (!defaultData || !data) return (
     <div style={{ padding: "40px" }}>
       <p style={{ color: "#7A9AA5", fontFamily: "Georgia,serif", fontSize: "18px" }}>Layanan tidak ditemukan.</p>
-      <Link href="/admin/layanan" style={{ color: "#266c87", textDecoration: "none" }}>← Kembali</Link>
+      <Link href="/dashboard/ops/layanan" style={{ color: "#266c87", textDecoration: "none" }}>← Kembali</Link>
     </div>
   );
 
@@ -542,7 +542,7 @@ export default function EditLayananPage() {
     <div style={{ padding: "40px", maxWidth: "1040px" }}>
       {/* Header */}
       <div style={{ display: "flex", alignItems: "center", gap: "16px", marginBottom: "28px" }}>
-        <Link href="/admin/layanan" style={{ color: "#B8CDD2", textDecoration: "none", fontSize: "20px" }}>←</Link>
+        <Link href="/dashboard/ops/layanan" style={{ color: "#B8CDD2", textDecoration: "none", fontSize: "20px" }}>←</Link>
         <div style={{ flex: 1 }}>
           <p style={{ fontSize: "11px", letterSpacing: "0.16em", textTransform: "uppercase", color: "#B8CDD2", marginBottom: "2px" }}>Edit Layanan</p>
           <h1 style={{ fontFamily: "Georgia,serif", fontSize: "26px", fontWeight: 300, color: "#0F2830" }}>

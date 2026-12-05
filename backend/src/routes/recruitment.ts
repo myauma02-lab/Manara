@@ -1,6 +1,7 @@
 import { Router } from "express";
+import { ApplicationStatus } from "@prisma/client";
 import { prisma } from "../utils/prisma";
-import { authenticate, requireAdmin } from "../middleware/auth";
+import { authenticate, requireAdmin, requireHR } from "../middleware/auth";
 import {
   sendApplicationNotification,
   sendApplicationConfirmation,
@@ -59,8 +60,9 @@ router.get("/active", async (_req, res) => {
   }
 });
 
-// ── GET /api/recruitment — semua batch (admin) ──────────
-router.get("/", authenticate, async (_req, res) => {
+// ── GET /api/recruitment — semua batch (HR dan pimpinan) ──────────
+router.get("/", authenticate, requireHR, async (_req, res) => {
+  res.set("Cache-Control", "private, no-store");
   try {
     const batches = await (prisma.recruitment as any).findMany({
       include: {
@@ -290,11 +292,28 @@ router.post(
 );
 
 // ── GET /api/recruitment/:id/applications — list lamaran ─
-router.get("/:id/applications", authenticate, async (req, res) => {
+router.get("/:id/applications", authenticate, requireHR, async (req, res) => {
+  res.set("Cache-Control", "private, no-store");
   try {
     const applications = await prisma.application.findMany({
       where: { recruitmentId: req.params.id },
       orderBy: { createdAt: "desc" },
+      // The existing HR and admin lists also render applicant detail panels.
+      select: {
+        id: true,
+        recruitmentId: true,
+        fullName: true,
+        email: true,
+        phone: true,
+        position: true,
+        motivation: true,
+        portfolioLink: true,
+        cvUrl: true,
+        status: true,
+        adminNotes: true,
+        createdAt: true,
+        updatedAt: true,
+      },
     });
     res.json({ success: true, data: applications });
   } catch (err: any) {
@@ -306,13 +325,22 @@ router.get("/:id/applications", authenticate, async (req, res) => {
 router.put(
   "/applications/:appId",
   authenticate,
+  requireHR,
   async (req, res) => {
+    res.set("Cache-Control", "private, no-store");
     try {
       const { status, adminNotes } = req.body;
 
+      if (!Object.values(ApplicationStatus).includes(status)) {
+        return res.status(400).json({ message: "Status tidak valid" });
+      }
+      if (adminNotes !== undefined && adminNotes !== null && typeof adminNotes !== "string") {
+        return res.status(400).json({ message: "Catatan internal harus berupa teks" });
+      }
+
       const app = await prisma.application.findUnique({
         where: { id: req.params.appId },
-        include: { recruitment: true },
+        select: { fullName: true, email: true, position: true, status: true },
       });
 
       if (!app) {
@@ -323,18 +351,19 @@ router.put(
         where: { id: req.params.appId },
         data: {
           status,
-          adminNotes: adminNotes || null,
+          ...(adminNotes !== undefined && { adminNotes: adminNotes || null }),
         },
       });
 
-      // Kirim notif ke pelamar
-      sendStatusUpdateEmail({
-        fullName: app.fullName,
-        email: app.email,
-        position: app.position,
-        status,
-        adminNotes,
-      }).catch(() => {});
+      // Catatan internal tetap berada di CMS. Beri tahu pelamar hanya jika status berubah.
+      if (updated.status !== app.status) {
+        sendStatusUpdateEmail({
+          fullName: app.fullName,
+          email: app.email,
+          position: app.position,
+          status: updated.status,
+        }).catch(() => {});
+      }
 
       res.json({ success: true, data: updated });
     } catch (err: any) {

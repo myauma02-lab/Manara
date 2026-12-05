@@ -1,36 +1,17 @@
 import { MetadataRoute } from "next";
+import { serverPublicationsApi, serverSitemapFounders } from "../lib/server-api";
 
 const BASE = (process.env.NEXT_PUBLIC_SITE_URL || "https://www.manarainstitute.id").replace(/\/$/, "");
-const API = process.env.NEXT_PUBLIC_API_URL || "https://api.manarainstitute.id/api";
-
-async function fetchPublications(type: string) {
-  const items: any[] = [];
-  try {
-    for (let page = 1; page <= 100; page++) {
-      const r = await fetch(`${API}/publications?type=${type}&limit=50&page=${page}`, { next: { revalidate: 3600 } });
-      if (!r.ok) break;
-      const result = await r.json();
-      if (!result.data?.length) break;
-      items.push(...result.data);
-      if (page >= (result.pagination?.pages || 1)) break;
-    }
-  } catch { /* Return the pages successfully read so far. */ }
-  return items;
-}
-
-async function fetchFounders() {
-  try {
-    const r = await fetch(`${API}/founders`, { next: { revalidate: 3600 } });
-    return (await r.json()).data || [];
-  } catch { return []; }
-}
+// Generate only from a complete response, at request time. A temporary
+// failure must not publish a partial XML sitemap with HTTP 200.
+export const dynamic = "force-dynamic";
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const [articles, papers, journals, founders] = await Promise.all([
-    fetchPublications("ARTICLE"),
-    fetchPublications("PAPER"),
-    fetchPublications("JOURNAL"),
-    fetchFounders(),
+    serverPublicationsApi.listAll("ARTICLE"),
+    serverPublicationsApi.listAll("PAPER"),
+    serverPublicationsApi.listAll("JOURNAL"),
+    serverSitemapFounders(),
   ]);
 
   const static_: MetadataRoute.Sitemap = [
@@ -50,19 +31,19 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   return [
     ...static_,
     ...articles.map((a: any) => ({
-      url: `${BASE}/publikasi/artikel/${a.slug}`,
+      url: `${BASE}/publikasi/artikel/${encodeURIComponent(a.slug)}`,
       lastModified: new Date(a.updatedAt || a.publishedAt || new Date()),
       changeFrequency: "monthly" as const,
       priority: a.isFeatured ? 0.9 : 0.7,
     })),
     ...papers.map((p: any) => ({
-      url: `${BASE}/publikasi/paper/${p.slug}`,
+      url: `${BASE}/publikasi/paper/${encodeURIComponent(p.slug)}`,
       lastModified: new Date(p.updatedAt || new Date()),
       changeFrequency: "monthly" as const,
       priority: 0.7,
     })),
     ...journals.map((j: any) => ({
-      url: `${BASE}/publikasi/journal/${j.slug}`,
+      url: `${BASE}/publikasi/journal/${encodeURIComponent(j.slug)}`,
       lastModified: new Date(j.updatedAt || new Date()),
       changeFrequency: "monthly" as const,
       priority: 0.7,

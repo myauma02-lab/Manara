@@ -286,6 +286,11 @@ const articleUrl = `https://manarainstitute.id/pusat-informasi/news/${slug}`;
         }}
       />
 
+      {news.fileUrl && <a href={news.fileUrl} target="_blank" rel="noopener noreferrer"
+        style={{ display: "inline-flex", marginTop: 24, padding: "12px 22px", background: "#266c87", color: "#fff", borderRadius: 4, textDecoration: "none", fontSize: 13, fontWeight: 600 }}>
+        Buka Lampiran PDF
+      </a>}
+
       {/* DIVIDER */}
       <div
         style={{

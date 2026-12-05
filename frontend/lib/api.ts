@@ -342,6 +342,7 @@ export const infoApi = {
     page?: number;
   }) => api.get("/info/admin/all", { params }),
 
+  adminGet: (id: string) => api.get(`/info/admin/${encodeURIComponent(id)}`),
   create: (data: FormData) => api.post("/info", data),
   update: (id: string, data: FormData) => api.put(`/info/${id}`, data),
   delete: (id: string) => api.delete(`/info/${id}`),

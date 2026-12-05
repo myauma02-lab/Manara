@@ -22,3 +22,37 @@ pnpm-debug.log*
 Thumbs.db
 
 dist
+
+# Database dumps and local backup files (never commit production data).
+# Prisma migration SQL is intentional source code and must remain trackable.
+*.[dD][uU][mM][pP]
+*.[dD][uU][mM][pP].*
+*.[pP][gG][dD][uU][mM][pP]
+*.[pP][gG][dD][uU][mM][pP].*
+*.[bB][aA][cC][kK][uU][pP]
+*.[bB][aA][cC][kK][uU][pP].*
+*.[bB][aA][kK]
+*.[bB][aA][kK].*
+*.[sS][qQ][lL]
+*.[sS][qQ][lL].*
+!backend/prisma/migrations/**/migration.sql
+backup/
+backups/
+db-backups/
+db_backups/
+database-backups/
+database_backups/
+manara-backups/
+postgres-backups/
+pgdata/
+*backup*.zip
+*backup*.tar
+*backup*.tar.*
+*backup*.tgz
+*backup*.7z
+*pgdata*.tar*
+*postgres*.tar*
+
+# Local audit documents and scratch artifacts, not website source.
+/outputs/
+/sda
