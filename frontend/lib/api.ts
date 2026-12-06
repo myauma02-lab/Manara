@@ -289,6 +289,7 @@ export const publicationsApi = {
   adminList: (params?: {
     type?: string;
     format?: string;
+    status?: string;
     search?: string;
     limit?: number;
     page?: number;
@@ -299,6 +300,7 @@ export const publicationsApi = {
   updateVersion: (id: string, versionId: string, data: FormData) => api.put(`/publications/${id}/versions/${versionId}`, data),
   deleteDraftVersion: (id: string, versionId: string) => api.delete(`/publications/${id}/versions/${versionId}/draft`),
   deleteDraft: (id: string) => api.delete(`/publications/${id}/draft`),
+  deleteReview: (id: string) => api.delete(`/publications/${id}/review`),
   discardDraftRevision: (id: string) => api.delete(`/publications/${id}/draft-revision`),
 
   create: (data: FormData) =>
