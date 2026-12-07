@@ -307,6 +307,13 @@ if ! wait_for_http http://127.0.0.1:3000/; then
   echo "BERHENTI: pemeriksaan homepage gagal."
   exit 1
 fi
+if ! wait_for_http http://127.0.0.1:3000/dashboard/publikasi/editorial ||
+   ! wait_for_http http://127.0.0.1:3000/ruang-editorial/editorial.js ||
+   [[ "$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' http://127.0.0.1:5000/api/editorial)" != "401" ]]; then
+  echo "BERHENTI: halaman, aset, atau autentikasi API Ruang Editorial belum siap."
+  exit 1
+fi
+echo "Ruang Editorial terverifikasi: halaman dan aset tersedia, API mewajibkan login."
 for service in "${APP_SERVICES[@]}"; do
   if ! assert_application_image "$service" "${expected_images[$service]}"; then
     echo "BERHENTI: container $service tidak menjalankan image yang diharapkan."

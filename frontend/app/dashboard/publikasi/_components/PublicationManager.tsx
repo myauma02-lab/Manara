@@ -59,6 +59,7 @@ export default function PublicationManager({ basePath }: { basePath: string }) {
       <Link href={`${basePath}/new`} style={{ background: "#266c87", color: "white", padding: "11px 18px", textDecoration: "none", borderRadius: 5 }}>+ Buat publikasi</Link>
     </div>
     <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "25px 0" }}>
+      {basePath === "/admin/publikasi" && <Link href="/dashboard/publikasi/editorial" style={{ color: "#266c87", padding: "7px 10px" }}>Ruang Editorial</Link>}
       {FORMATS.map(([value, label]) => <Link key={value} href={`${basePath}/new?format=${value}`} style={{ color: "#266c87", border: "1px solid #cbdde4", padding: "7px 10px", borderRadius: 4 }}>{label}</Link>)}
     </div>
     <div style={{ display: "flex", gap: 10, flexWrap: "wrap", margin: "20px 0" }}>
