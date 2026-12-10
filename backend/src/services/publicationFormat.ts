@@ -1,5 +1,6 @@
 import type { PublicationFormat, PublicationType } from "@prisma/client";
 import { cloudinary } from "../middleware/upload";
+import { isR2Upload } from "./r2Storage";
 
 export const ACTIVE_FORMATS: PublicationFormat[] = [
   "EDITORIAL_NOTE", "RESEARCH_PAPER", "PERSPECTIVE", "POLICY_BRIEF", "WORKING_PAPER",
@@ -19,6 +20,11 @@ export function typeForFormat(format: PublicationFormat): PublicationType {
 
 export async function uploadedCoverRatio(file?: Express.Multer.File): Promise<number | undefined> {
   if (!file) return undefined;
+  if (isR2Upload(file)) {
+    const ratio = (file as Express.Multer.File & { r2CoverRatio?: number }).r2CoverRatio;
+    if (!ratio || !Number.isFinite(ratio) || ratio <= 0) throw new Error("Dimensi cover tidak dapat dibaca");
+    return ratio;
+  }
   const id = file.filename;
   if (!id) throw new Error("Metadata gambar cover tidak tersedia");
   const asset = await cloudinary.api.resource(id, { resource_type: "image" });

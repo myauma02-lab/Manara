@@ -29,7 +29,9 @@ import infoRoutes from "./routes/info";
 import financeRoutes from "./routes/finance";
 import hrRoutes from "./routes/hr";
 import { errorHandler } from "./middleware/errorHandler";
+import { assertR2Configuration } from "./services/r2Storage";
 
+assertR2Configuration();
 const app = express();
 
 app.set("trust proxy", 1);

@@ -8,6 +8,8 @@ import { AppError } from "../middleware/errorHandler";
 import slugify from "slugify";
 import { Prisma, type PublicationFormat, type PublicationType } from "@prisma/client";
 import { inferFormat, publicationValidation, typeForFormat, uploadedCoverRatio, coverRatioValid } from "../services/publicationFormat";
+import { presentPublicationMedia } from "../services/mediaPresentation";
+import { publishedMediaUrl } from "../services/r2Storage";
 
 const router = Router();
 
@@ -256,7 +258,7 @@ router.get("/", async (req, res) => {
 
     res.json({
       success: true,
-      data,
+      data: await Promise.all(data.map(row => presentPublicationMedia(row, "public"))),
       pagination: {
         total,
         page: parseInt(page),
@@ -271,6 +273,7 @@ router.get("/", async (req, res) => {
 
 // ── GET /api/publications/admin/all ── (opsional filter status)
 router.get("/admin/all", authenticate, requirePublikasi, async (req: any, res) => {
+  res.set("Cache-Control", "private, no-store");
   try {
     const { type, format, status, search, limit = "50", page = "1" } = req.query as any;
     const where: any = {};
@@ -304,17 +307,20 @@ router.get("/admin/all", authenticate, requirePublikasi, async (req: any, res) =
       prisma.publication.count({ where }),
     ]);
 
-    res.json({ success: true, data, pagination: { total, pages: Math.ceil(total / take) } });
+    res.json({ success: true, data: await Promise.all(data.map(row => presentPublicationMedia(row, "authorized"))), pagination: { total, pages: Math.ceil(total / take) } });
   } catch (err: any) {
     res.status(500).json({ message: err.message });
   }
 });
 
 router.get("/admin/:id", authenticate, requirePublikasi, async (req: any, res) => {
-  const pub = await prisma.publication.findUnique({ where: { id: req.params.id }, include: { versions: { orderBy: { number: "desc" } } } });
-  if (!pub || (req.user.role === "PUBLIKASI_WRITER" && pub.authorId !== req.user.id))
-    return res.status(404).json({ message: "Publikasi tidak ditemukan" });
-  return res.json({ success: true, data: pub });
+  res.set("Cache-Control", "private, no-store");
+  try {
+    const pub = await prisma.publication.findUnique({ where: { id: req.params.id }, include: { versions: { orderBy: { number: "desc" } } } });
+    if (!pub || (req.user.role === "PUBLIKASI_WRITER" && pub.authorId !== req.user.id))
+      return res.status(404).json({ message: "Publikasi tidak ditemukan" });
+    return res.json({ success: true, data: await presentPublicationMedia(pub, "authorized") });
+  } catch { return res.status(500).json({ message: "Gagal memuat publikasi" }); }
 });
 
 router.post("/:id/versions", authenticate, requirePublikasi,
@@ -340,7 +346,8 @@ router.post("/:id/versions", authenticate, requirePublikasi,
           changeSummary: req.body.changeSummary?.trim() || null,
         } });
       });
-      return res.status(201).json({ success: true, data: version });
+      res.set("Cache-Control", "private, no-store");
+      return res.status(201).json({ success: true, data: await presentPublicationMedia(version, "authorized") });
     } catch (err: any) {
       if (err instanceof PublicationRequestError) return res.status(err.statusCode).json({ message: err.message, fields: err.fields });
       return res.status(500).json({ message: err.message });
@@ -395,7 +402,8 @@ router.put("/:id/versions/:versionId", authenticate, requirePublikasi,
         } });
         return version;
       });
-      return res.json({ success: true, data: published });
+      res.set("Cache-Control", "private, no-store");
+      return res.json({ success: true, data: await presentPublicationMedia(published, "authorized") });
     } catch (err: any) {
       if (err instanceof PublicationRequestError) return res.status(err.statusCode).json({ message: err.message, fields: err.fields });
       return res.status(500).json({ message: err.message });
@@ -485,7 +493,8 @@ router.post("/submit",
         },
       });
 
-      res.status(201).json({ success: true, data: pub, message: "Tulisan kamu terkirim ke tim editor untuk ditinjau." });
+      res.set("Cache-Control", "private, no-store");
+      res.status(201).json({ success: true, data: await presentPublicationMedia(pub, "authorized"), message: "Tulisan kamu terkirim ke tim editor untuk ditinjau." });
     } catch (err: any) {
       res.status(500).json({ message: err.message });
     }
@@ -546,7 +555,7 @@ router.get("/:slug", async (req, res) => {
       data: { viewCount: { increment: 1 } },
     }).catch(() => {});
 
-    res.json({ success: true, data: pub });
+    res.json({ success: true, data: await presentPublicationMedia(pub, "public") });
   } catch (err: any) {
     res.status(500).json({ message: err.message });
   }
@@ -651,7 +660,8 @@ router.post("/",
         },
       });
 
-      res.status(201).json({ success: true, data: pub });
+      res.set("Cache-Control", "private, no-store");
+      res.status(201).json({ success: true, data: await presentPublicationMedia(pub, "authorized") });
     } catch (err: any) {
       res.status(500).json({ message: err.message });
     }
@@ -771,7 +781,8 @@ router.put("/:id",
           data,
         });
       });
-      res.json({ success: true, data: result });
+      res.set("Cache-Control", "private, no-store");
+      res.json({ success: true, data: await presentPublicationMedia(result, "authorized") });
     } catch (err: any) {
       if (err instanceof PublicationRequestError) return res.status(err.statusCode).json({ message: err.message, fields: err.fields });
       res.status(500).json({ message: err.message });
@@ -866,7 +877,7 @@ router.get("/:slug/download", async (req, res) => {
     // Return URL saja — biarkan frontend yang handle redirect
     res.json({
       success: true,
-      url: downloadUrl,
+      url: publishedMediaUrl(downloadUrl),
       title: pub.title,
     });
   } catch (err: any) {

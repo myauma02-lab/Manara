@@ -5,6 +5,7 @@ import { CloudinaryStorage } from 'multer-storage-cloudinary';
 import { tmpdir } from 'node:os';
 import type { RequestHandler } from 'express';
 import { AppError } from './errorHandler';
+import { r2MulterStorage, storageProvider, type MediaPrefix } from '../services/r2Storage';
 
 cloudinary.config({
   cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
@@ -51,8 +52,8 @@ const fileFilter = (_req: any, file: Express.Multer.File, cb: multer.FileFilterC
   else cb(new Error('Format file tidak didukung'));
 };
 
-export const uploadImage = (folder: string) =>
-  multer({ storage: createStorage(folder), fileFilter, limits: { fileSize: 5 * 1024 * 1024 } });
+export const uploadImage = (folder: MediaPrefix) =>
+  multer({ storage: storageProvider() === 'r2' ? r2MulterStorage(folder) : createStorage(folder), fileFilter, limits: { fileSize: 5 * 1024 * 1024 } });
 
 // Stage Info files on disk so a 20 MB PDF does not have to be buffered in RAM.
 // The persistence helper validates both files before sending them to Cloudinary.
@@ -81,7 +82,7 @@ export const uploadInfo: RequestHandler = (req, res, next) => {
 };
 
 export const uploadPDF = multer({
-  storage: pdfStorage,
+  storage: storageProvider() === 'r2' ? r2MulterStorage('finance/attachments') : pdfStorage,
   limits: { fileSize: 20 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
     if (file.mimetype === 'application/pdf') cb(null, true);
@@ -90,7 +91,7 @@ export const uploadPDF = multer({
 });
 
 export const uploadCV = multer({
-  storage: cvStorage,
+  storage: storageProvider() === 'r2' ? r2MulterStorage('applications') : cvStorage,
   limits: { fileSize: 10 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
     const allowed = ['application/pdf', 'application/msword',
@@ -121,7 +122,7 @@ const publicationStorage = new CloudinaryStorage({
 });
 
 export const uploadPublication = multer({
-  storage: publicationStorage,
+  storage: storageProvider() === 'r2' ? r2MulterStorage(file => file.fieldname === 'pdf' ? 'publications/pdf' : 'publications/cover') : publicationStorage,
   limits: {
     fileSize: 20 * 1024 * 1024,
     files: 2,

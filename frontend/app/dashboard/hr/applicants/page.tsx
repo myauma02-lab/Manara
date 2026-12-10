@@ -2,6 +2,7 @@
 import { useEffect, useState, useCallback } from "react";
 import { recruitmentApi } from "@/lib/api";
 import Link from "next/link";
+import ProtectedFileLink from "@/components/shared/ProtectedFileLink";
 
 const ACCENT = "#5F8F8A";
 
@@ -329,7 +330,10 @@ export default function ApplicantsPage() {
                 ].map(item => item.val && (
                   <div key={item.label}>
                     <p style={{ fontSize: "10px", fontWeight: 500, color: "#B8CDD2", letterSpacing: "0.08em", textTransform: "uppercase", marginBottom: "4px" }}>{item.label}</p>
-                    {item.href ? (
+                    {item.label === "CV" ? (
+                      <ProtectedFileLink endpoint={`/recruitment/applications/${encodeURIComponent(selected.id)}/cv-link`}
+                        style={{ fontSize: "13px", color: ACCENT, textDecoration: "none" }}>{item.val}</ProtectedFileLink>
+                    ) : item.href ? (
                       <a href={item.href} target="_blank" rel="noopener noreferrer"
                         style={{ fontSize: "13px", color: ACCENT, textDecoration: "none" }}>{item.val}</a>
                     ) : (

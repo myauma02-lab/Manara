@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState, useCallback } from "react";
 import { financeApi } from "@/lib/api";
+import ProtectedFileLink from "@/components/shared/ProtectedFileLink";
 
 const ACCENT = "#C6AD8A";
 const INCOME_CATEGORIES = [
@@ -226,10 +227,10 @@ export default function IncomePage() {
                 </div>
               ))}
               {selected.attachment && (
-                <a href={selected.attachment} target="_blank" rel="noopener noreferrer"
+                <ProtectedFileLink endpoint={`/finance/transactions/${encodeURIComponent(selected.id)}/attachment-link`}
                   style={{ display: "flex", alignItems: "center", gap: "6px", padding: "10px 14px", background: "rgba(198,173,138,0.06)", border: "1px solid rgba(198,173,138,0.15)", borderRadius: "6px", textDecoration: "none", color: ACCENT, fontSize: "13px" }}>
                   📎 Lihat Bukti Pembayaran
-                </a>
+                </ProtectedFileLink>
               )}
             </div>
           </div>

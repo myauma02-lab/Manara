@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { recruitmentApi, waitlistApi } from "@/lib/api";
 import Link from "next/link";
+import ProtectedFileLink from "@/components/shared/ProtectedFileLink";
 
 type AdminTab = "batches" | "waitlist";
 
@@ -417,10 +418,10 @@ function ApplicationCard({ app, onUpdateStatus }: {
               {app.cvUrl && (
                 <div>
                   <p style={{ fontSize: "10px", fontWeight: 500, color: "#B8CDD2", letterSpacing: "0.08em", textTransform: "uppercase", marginBottom: "4px" }}>CV</p>
-                  <a href={app.cvUrl} target="_blank" rel="noopener noreferrer"
+                  <ProtectedFileLink endpoint={`/recruitment/applications/${encodeURIComponent(app.id)}/cv-link`}
                     style={{ fontSize: "13px", color: "#266c87", textDecoration: "none" }}>
                     📄 Unduh CV
-                  </a>
+                  </ProtectedFileLink>
                 </div>
               )}
               <div>

@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { recruitmentApi, hrApi } from "@/lib/api";
 import Link from "next/link";
+import ProtectedFileLink from "@/components/shared/ProtectedFileLink";
 
 const ACCENT = "#5F8F8A";
 
@@ -304,10 +305,10 @@ export default function HRPipelinePage() {
                   </a>
                 )}
                 {selected.cvUrl && (
-                  <a href={selected.cvUrl} target="_blank" rel="noopener noreferrer"
+                  <ProtectedFileLink endpoint={`/recruitment/applications/${encodeURIComponent(selected.id)}/cv-link`}
                     style={{ padding: "8px 14px", border: "1px solid rgba(122,154,165,0.2)", borderRadius: "6px", textDecoration: "none", color: "#7A9AA5", fontSize: "12px" }}>
                     📄 CV
-                  </a>
+                  </ProtectedFileLink>
                 )}
               </div>
               {/* Actions */}

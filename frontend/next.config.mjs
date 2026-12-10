@@ -15,6 +15,15 @@ const nextConfig = {
         protocol: "https",
         hostname: "**.cloudinary.com",
       },
+      {
+        protocol: "https",
+        hostname: "media.manarainstitute.id",
+      },
+      {
+        protocol: "https",
+        hostname: "api.manarainstitute.id",
+        pathname: "/api/media/published/**",
+      },
     ],
   },
 

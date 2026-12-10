@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { prisma } from "../utils/prisma";
 import { authenticate, requireHR } from "../middleware/auth";
+import { presentApplicantMedia } from "../services/mediaPresentation";
 
 const router = Router();
 
@@ -374,13 +375,14 @@ router.get("/applications/:id", authenticate, requireHR, async (req, res) => {
       },
     });
     if (!app) return res.status(404).json({ message: "Pelamar tidak ditemukan" });
-    res.json({ success: true, data: app });
+    res.json({ success: true, data: await presentApplicantMedia(app) });
   } catch (err: any) {
     res.status(500).json({ message: err.message });
   }
 });
 
 router.put("/applications/:id/status", authenticate, requireHR, async (req, res) => {
+  res.set("Cache-Control", "private, no-store");
   try {
     const { status } = req.body;
     const allowed = ["PENDING", "REVIEWING", "SHORTLISTED", "ACCEPTED", "REJECTED"];
@@ -391,7 +393,7 @@ router.put("/applications/:id/status", authenticate, requireHR, async (req, res)
       where: { id: req.params.id },
       data: { status },
     });
-    res.json({ success: true, data: updated });
+    res.json({ success: true, data: await presentApplicantMedia(updated) });
   } catch (err: any) {
     res.status(500).json({ message: err.message });
   }

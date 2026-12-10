@@ -8,6 +8,8 @@ import {
   sendStatusUpdateEmail,
 } from "../services/emailService";
 import { uploadCV, uploadImage } from "../middleware/upload";
+import { presentApplicantMedia } from "../services/mediaPresentation";
+import { authorizedMediaUrl } from "../services/r2Storage";
 // Fallback for missing ../utils/handleUpload module.
 // Provide minimal implementation used by this route: returns uploaded file paths keyed by field.
 const handleFileUploads = async (req: any, paths: Record<string, string>) => {
@@ -315,9 +317,20 @@ router.get("/:id/applications", authenticate, requireHR, async (req, res) => {
         updatedAt: true,
       },
     });
-    res.json({ success: true, data: applications });
+    res.json({ success: true, data: await Promise.all(applications.map(presentApplicantMedia)) });
   } catch (err: any) {
     res.status(500).json({ message: err.message });
+  }
+});
+
+router.get("/applications/:appId/cv-link", authenticate, requireHR, async (req, res) => {
+  res.set("Cache-Control", "private, no-store");
+  try {
+    const application = await prisma.application.findUnique({ where: { id: req.params.appId }, select: { cvUrl: true } });
+    if (!application?.cvUrl) return res.status(404).json({ message: "CV tidak ditemukan" });
+    return res.json({ success: true, url: await authorizedMediaUrl(application.cvUrl, ["applications"]) });
+  } catch {
+    return res.status(502).json({ message: "CV sementara tidak tersedia" });
   }
 });
 
@@ -365,7 +378,7 @@ router.put(
         }).catch(() => {});
       }
 
-      res.json({ success: true, data: updated });
+      res.json({ success: true, data: await presentApplicantMedia(updated) });
     } catch (err: any) {
       res.status(500).json({ message: err.message });
     }

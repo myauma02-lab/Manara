@@ -2,11 +2,14 @@ import { Router } from "express";
 import { prisma } from "../utils/prisma";
 import { authenticate, requireKeuangan } from "../middleware/auth";
 import { uploadPDF } from "../middleware/upload";
+import { presentFinanceMedia } from "../services/mediaPresentation";
+import { authorizedMediaUrl } from "../services/r2Storage";
 
 const router = Router();
 
 // ── GET /api/finance/summary ──────────────────────────
 router.get("/summary", authenticate, requireKeuangan, async (req, res) => {
+  res.set("Cache-Control", "private, no-store");
   try {
     const { period } = req.query as any; // format: "2025-07"
 
@@ -48,7 +51,7 @@ router.get("/summary", authenticate, requireKeuangan, async (req, res) => {
         incomeCount: incomeAgg._count,
         expenseCount: expenseAgg._count,
         pendingCount,
-        recentTransactions: recentTx,
+        recentTransactions: await Promise.all(recentTx.map(presentFinanceMedia)),
       },
     });
   } catch (err: any) {
@@ -90,6 +93,7 @@ router.get("/monthly-chart", authenticate, requireKeuangan, async (req, res) => 
 
 // ── GET /api/finance/transactions ────────────────────
 router.get("/transactions", authenticate, requireKeuangan, async (req, res) => {
+  res.set("Cache-Control", "private, no-store");
   try {
     const {
       type, status, category, search,
@@ -127,11 +131,22 @@ router.get("/transactions", authenticate, requireKeuangan, async (req, res) => {
 
     res.json({
       success: true,
-      data,
+      data: await Promise.all(data.map(presentFinanceMedia)),
       pagination: { total, page: parseInt(page), pages: Math.ceil(total / take) },
     });
   } catch (err: any) {
     res.status(500).json({ message: err.message });
+  }
+});
+
+router.get("/transactions/:id/attachment-link", authenticate, requireKeuangan, async (req, res) => {
+  res.set("Cache-Control", "private, no-store");
+  try {
+    const transaction = await prisma.transaction.findUnique({ where: { id: req.params.id }, select: { attachment: true } });
+    if (!transaction?.attachment) return res.status(404).json({ message: "Lampiran tidak ditemukan" });
+    return res.json({ success: true, url: await authorizedMediaUrl(transaction.attachment, ["finance/attachments"]) });
+  } catch {
+    return res.status(502).json({ message: "Lampiran sementara tidak tersedia" });
   }
 });
 
@@ -173,7 +188,8 @@ router.post(
         include: { createdBy: { select: { name: true } } },
       });
 
-      res.status(201).json({ success: true, data: tx });
+      res.set("Cache-Control", "private, no-store");
+      res.status(201).json({ success: true, data: await presentFinanceMedia(tx) });
     } catch (err: any) {
       res.status(500).json({ message: err.message });
     }
@@ -212,7 +228,8 @@ router.put(
         include: { createdBy: { select: { name: true } } },
       });
 
-      res.json({ success: true, data: updated });
+      res.set("Cache-Control", "private, no-store");
+      res.json({ success: true, data: await presentFinanceMedia(updated) });
     } catch (err: any) {
       res.status(500).json({ message: err.message });
     }

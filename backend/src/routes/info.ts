@@ -5,6 +5,7 @@ import { authenticate, requireEditor } from "../middleware/auth";
 import { uploadInfo } from "../middleware/upload";
 import { AppError } from "../middleware/errorHandler";
 import { withInfoMedia } from "../services/infoMedia";
+import { presentInfoMedia } from "../services/mediaPresentation";
 import slugify from "slugify";
 
 const router = Router();
@@ -59,7 +60,7 @@ router.get("/", async (req, res) => {
 
     res.json({
       success: true,
-      data,
+      data: await Promise.all(data.map((row: unknown) => presentInfoMedia(row, "public"))),
       pagination: { total, page: parseInt(page), pages: Math.ceil(total / take) },
     });
   } catch (err: any) {
@@ -101,7 +102,7 @@ router.get("/admin/all", authenticate, requireEditor, async (req, res) => {
       (prisma as any).infoItem.count({ where }),
     ]);
 
-    res.json({ success: true, data, pagination: { total, pages: Math.ceil(total / take) } });
+    res.json({ success: true, data: await Promise.all(data.map((row: unknown) => presentInfoMedia(row, "authorized"))), pagination: { total, pages: Math.ceil(total / take) } });
   } catch (err: any) {
     res.status(500).json({ message: err.message });
   }
@@ -112,7 +113,7 @@ router.get("/admin/:id", authenticate, requireEditor, async (req, res) => {
   try {
     const item = await prisma.infoItem.findUnique({ where: { id: req.params.id } });
     if (!item) return res.status(404).json({ message: "Tidak ditemukan" });
-    return res.json({ success: true, data: item });
+    return res.json({ success: true, data: await presentInfoMedia(item, "authorized") });
   } catch {
     return res.status(500).json({ message: "Gagal memuat konten" });
   }
@@ -131,7 +132,7 @@ router.get("/:slug", async (req, res) => {
       data: { viewCount: { increment: 1 } },
     }).catch(() => {});
 
-    res.json({ success: true, data: item });
+    res.json({ success: true, data: await presentInfoMedia(item, "public") });
   } catch (err: any) {
     res.status(500).json({ message: err.message });
   }
@@ -194,7 +195,8 @@ router.post("/",
         });
       });
 
-      res.status(201).json({ success: true, data: item });
+      res.set("Cache-Control", "private, no-store");
+      res.status(201).json({ success: true, data: await presentInfoMedia(item, "authorized") });
     } catch (err) {
       res.status(err instanceof AppError ? err.statusCode : 500).json({ message: err instanceof AppError ? err.message : "Gagal menyimpan konten atau media" });
     }
@@ -253,7 +255,8 @@ router.put("/:id",
         });
       });
 
-      res.json({ success: true, data: updated });
+      res.set("Cache-Control", "private, no-store");
+      res.json({ success: true, data: await presentInfoMedia(updated, "authorized") });
     } catch (err) {
       res.status(err instanceof AppError ? err.statusCode : 500).json({ message: err instanceof AppError ? err.message : "Gagal menyimpan konten atau media" });
     }

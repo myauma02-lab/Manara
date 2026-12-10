@@ -3,6 +3,7 @@ import { open, unlink } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { cloudinary } from '../middleware/upload';
 import { AppError } from '../middleware/errorHandler';
+import { removeR2Upload, storeR2File, storageProvider } from './r2Storage';
 
 type InfoMedia = { coverImage?: string; fileUrl?: string };
 
@@ -27,11 +28,26 @@ export async function withInfoMedia<T>(req: Request, persist: (media: InfoMedia)
   const pdf = files.file?.[0];
   const stagedFiles = Object.values(files).flat();
   const uploadedIds: string[] = [];
+  const r2Uploads: string[] = [];
   const media: InfoMedia = {};
   try {
     if (cover && cover.size > 5 * 1024 * 1024) throw new AppError('Cover maksimal 5 MB', 413);
     if (pdf && pdf.size > 20 * 1024 * 1024) throw new AppError('Lampiran maksimal 20 MB', 413);
     if (pdf) await validatePdf(pdf);
+
+    if (storageProvider() === 'r2') {
+      if (cover) {
+        const result = await storeR2File(cover.path, cover.mimetype, 'info/cover');
+        r2Uploads.push(result.filename);
+        media.coverImage = result.path;
+      }
+      if (pdf) {
+        const result = await storeR2File(pdf.path, pdf.mimetype, 'info/pdf');
+        r2Uploads.push(result.filename);
+        media.fileUrl = result.path;
+      }
+      return await persist(media);
+    }
 
     if (cover) {
       const result = await cloudinary.uploader.upload(cover.path, {
@@ -56,6 +72,7 @@ export async function withInfoMedia<T>(req: Request, persist: (media: InfoMedia)
     return await persist(media);
   } catch (error) {
     await Promise.allSettled(uploadedIds.map(id => cloudinary.uploader.destroy(id, { resource_type: 'image' })));
+    await Promise.allSettled(r2Uploads.map(removeR2Upload));
     throw error;
   } finally {
     await Promise.allSettled(stagedFiles.map(file => unlink(file.path)));

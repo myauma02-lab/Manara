@@ -2,6 +2,7 @@
 import { useEffect, useState, useCallback } from "react";
 import { financeApi } from "@/lib/api";
 import ImageCropInput from "@/components/admin/ImageCropInput";
+import ProtectedFileLink from "@/components/shared/ProtectedFileLink";
 
 const EXPENSE_CATEGORIES = [
   "Operasional", "SDM", "Marketing", "Teknologi",
@@ -171,10 +172,10 @@ export default function ExpensePage() {
                       Detail
                     </button>
                     {tx.attachment && (
-                      <a href={tx.attachment} target="_blank" rel="noopener noreferrer"
+                      <ProtectedFileLink endpoint={`/finance/transactions/${encodeURIComponent(tx.id)}/attachment-link`} label="Buka lampiran transaksi"
                         style={{ fontSize: "11px", color: "#7A9AA5", border: "1px solid rgba(122,154,165,0.2)", borderRadius: "4px", padding: "4px 8px", textDecoration: "none" }}>
                         📎
-                      </a>
+                      </ProtectedFileLink>
                     )}
                     <button onClick={() => handleDelete(tx.id)}
                       style={{ fontSize: "11px", color: "#f87171", background: "none", border: "1px solid rgba(248,113,113,0.2)", borderRadius: "4px", padding: "4px 8px", cursor: "pointer" }}>
@@ -240,10 +241,10 @@ export default function ExpensePage() {
                 </div>
               ))}
               {selected.attachment && (
-                <a href={selected.attachment} target="_blank" rel="noopener noreferrer"
+                <ProtectedFileLink endpoint={`/finance/transactions/${encodeURIComponent(selected.id)}/attachment-link`}
                   style={{ display: "flex", alignItems: "center", gap: "6px", padding: "10px 14px", background: "rgba(248,113,113,0.04)", border: "1px solid rgba(248,113,113,0.15)", borderRadius: "6px", textDecoration: "none", color: "#f87171", fontSize: "13px" }}>
                   📎 Lihat Bukti Pembayaran
-                </a>
+                </ProtectedFileLink>
               )}
             </div>
           </div>
