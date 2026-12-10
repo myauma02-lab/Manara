@@ -126,46 +126,51 @@ for path in "${changed_paths[@]}"; do
   if [[ "$path" == frontend/* ]]; then needs_build[frontend]=true; fi
 done
 
-database_state() {
-  docker inspect manara_db --format '{{.Id}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}|{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Name}}{{end}}{{end}}'
-}
-
-db_before="$(database_state)"
-IFS='|' read -r db_id_before db_status_before db_health_before db_volume_before <<< "$db_before"
-if [[ -z "$db_id_before" || "$db_status_before" != "running" || "$db_health_before" != "healthy" || -z "$db_volume_before" ]]; then
-  echo "BERHENTI: database harus running dan healthy dengan volume aktif sebelum deploy."
-  exit 1
-fi
-
-assert_database_unchanged() {
-  local db_now
-  db_now="$(database_state)" || return 1
-  if [[ "$db_now" != "$db_before" ]]; then
-    echo "BERHENTI: identitas container, status kesehatan, atau volume database berubah."
-    return 1
-  fi
-}
-
 # Use the existing production Compose configuration, including local overrides.
-# Print only the two image references after verifying the API and database
-# volume. Do not print or persist the resolved environment/secrets.
-configured_refs="$(docker compose config --format json | python3 -c '
-import json, sys
+# Capture only the database mode, rollback volume, URL fingerprint and image
+# references. Never print or persist the resolved database credentials.
+configured_state="$(docker compose config --format json | python3 -c '
+import hashlib, json, sys
+from urllib.parse import parse_qs, unquote, urlsplit
 data = json.load(sys.stdin)
-active = sys.argv[1]
 services = data.get("services", {})
 frontend = services.get("frontend", {})
 api = frontend.get("build", {}).get("args", {}).get("NEXT_PUBLIC_API_URL")
 if api != "https://api.manarainstitute.id/api":
     raise SystemExit("BERHENTI: NEXT_PUBLIC_API_URL VPS tidak sesuai.")
-postgres = services.get("postgres", {})
-volumes = [v for v in postgres.get("volumes", []) if v.get("target") == "/var/lib/postgresql/data"]
-if len(volumes) != 1 or volumes[0].get("type") != "volume":
-    raise SystemExit("BERHENTI: mapping volume PostgreSQL pada Compose tidak tunggal/bernama.")
-source = volumes[0].get("source")
-configured = data.get("volumes", {}).get(source, {}).get("name", source)
-if configured != active:
-    raise SystemExit("BERHENTI: Compose tidak menunjuk volume PostgreSQL aktif.")
+backend = services.get("backend", {})
+url = backend.get("environment", {}).get("DATABASE_URL")
+try:
+    parsed = urlsplit(url or "")
+    host, port = parsed.hostname, parsed.port or 5432
+except ValueError:
+    raise SystemExit("BERHENTI: DATABASE_URL tidak valid.")
+if not url or parsed.scheme not in ("postgres", "postgresql") or not parsed.username or not parsed.password:
+    raise SystemExit("BERHENTI: DATABASE_URL backend tidak lengkap.")
+if host == "postgres":
+    mode = "local"
+    postgres = services.get("postgres", {})
+    volumes = [v for v in postgres.get("volumes", []) if v.get("target") == "/var/lib/postgresql/data"]
+    if len(volumes) != 1 or volumes[0].get("type") != "volume":
+        raise SystemExit("BERHENTI: mapping volume PostgreSQL pada Compose tidak tunggal/bernama.")
+    source = volumes[0].get("source")
+    volume = data.get("volumes", {}).get(source, {}).get("name", source)
+    if not volume or parsed.path != "/manara_db" or port != 5432:
+        raise SystemExit("BERHENTI: konfigurasi PostgreSQL lokal tidak sesuai.")
+elif host and host.endswith(".pooler.supabase.com"):
+    mode = "supabase"
+    volume = "-"
+    if port != 5432 or parsed.path != "/postgres" or not unquote(parsed.username).startswith("manara_app."):
+        raise SystemExit("BERHENTI: Supabase harus memakai akun aplikasi manara_app dan Session pooler port 5432.")
+    if parse_qs(parsed.query).get("sslmode") not in (["require"], ["verify-ca"], ["verify-full"]):
+        raise SystemExit("BERHENTI: koneksi Supabase harus memakai TLS.")
+    if "postgres" in backend.get("depends_on", {}):
+        raise SystemExit("BERHENTI: backend Supabase masih bergantung pada PostgreSQL lokal.")
+else:
+    raise SystemExit("BERHENTI: host database belum didukung oleh deployment Manara.")
+print(mode)
+print(volume)
+print(hashlib.sha256(url.encode()).hexdigest())
 project = data.get("name")
 for service, container in (("backend", "manara_api"), ("frontend", "manara_web")):
     config = services.get(service, {})
@@ -175,14 +180,85 @@ for service, container in (("backend", "manara_api"), ("frontend", "manara_web")
     if not isinstance(image, str) or not image or "@" in image or any(c.isspace() for c in image):
         raise SystemExit(f"BERHENTI: referensi image build {service} tidak valid.")
     print(image)
-' "$db_volume_before")"
-mapfile -t refs <<< "$configured_refs"
-[[ "${#refs[@]}" -eq 2 && -n "${refs[0]}" && -n "${refs[1]}" && "${refs[0]}" != "${refs[1]}" ]] || {
+')"
+mapfile -t refs <<< "$configured_state"
+[[ "${#refs[@]}" -eq 5 && -n "${refs[3]}" && -n "${refs[4]}" && "${refs[3]}" != "${refs[4]}" ]] || {
   echo "BERHENTI: referensi kedua image aplikasi tidak dapat dipastikan."; exit 1;
 }
-image_refs[backend]="${refs[0]}"
-image_refs[frontend]="${refs[1]}"
-echo "Compose terverifikasi: API produksi dan volume database aktif."
+db_mode="${refs[0]}"
+configured_volume="${refs[1]}"
+configured_db_fingerprint="${refs[2]}"
+image_refs[backend]="${refs[3]}"
+image_refs[frontend]="${refs[4]}"
+
+database_state() {
+  if [[ "$db_mode" == local ]]; then
+    docker inspect manara_db --format '{{.Id}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}|{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Name}}{{end}}{{end}}'
+  else
+    # The old PostgreSQL container may be stopped or absent after cutover.
+    # A deployment must preserve its identity, status and volume if present.
+    local rollback_container
+    rollback_container="$(docker ps -a --filter 'name=^/manara_db$' --format '{{.ID}}')" || return 1
+    if [[ -z "$rollback_container" ]]; then
+      printf '%s\n' absent
+    else
+      docker inspect manara_db --format '{{.Id}}|{{.State.Status}}|{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Name}}{{end}}{{end}}'
+    fi
+  fi
+}
+
+db_before="$(database_state)"
+if [[ "$db_mode" == local ]]; then
+  IFS='|' read -r db_id_before db_status_before db_health_before db_volume_before <<< "$db_before"
+  if [[ -z "$db_id_before" || "$db_status_before" != "running" || "$db_health_before" != "healthy" || -z "$db_volume_before" || "$db_volume_before" != "$configured_volume" ]]; then
+    echo "BERHENTI: PostgreSQL lokal harus running, healthy, dan memakai volume Compose yang benar."
+    exit 1
+  fi
+fi
+
+assert_database_unchanged() {
+  local db_now
+  db_now="$(database_state)" || return 1
+  if [[ "$db_now" != "$db_before" ]]; then
+    echo "BERHENTI: identitas container, status, atau volume PostgreSQL lokal berubah."
+    return 1
+  fi
+}
+
+assert_backend_database_config() {
+  local active_fingerprint
+  active_fingerprint="$(docker inspect manara_api --format '{{json .Config.Env}}' | python3 -c '
+import hashlib, json, sys
+urls = [v.partition("=")[2] for v in json.load(sys.stdin) if v.startswith("DATABASE_URL=")]
+if len(urls) != 1 or not urls[0]:
+    raise SystemExit("BERHENTI: konfigurasi database container backend tidak lengkap.")
+print(hashlib.sha256(urls[0].encode()).hexdigest())
+')" || return 1
+  if [[ "$active_fingerprint" != "$configured_db_fingerprint" ]]; then
+    echo "BERHENTI: koneksi database backend aktif berbeda dari Compose. Terapkan perpindahan database secara manual terlebih dahulu."
+    return 1
+  fi
+}
+
+assert_external_database_connection() {
+  [[ "$db_mode" == supabase ]] || return 0
+  if ! timeout 30s docker exec manara_api node -e '
+const { PrismaClient } = require("@prisma/client");
+const prisma = new PrismaClient();
+(async () => {
+  const [identity] = await prisma.$queryRaw`SELECT current_database() AS database, current_user AS role`;
+  if (identity.database !== "postgres" || identity.role !== "manara_app") process.exitCode = 1;
+  else await prisma.siteSetting.count();
+})().catch(() => { process.exitCode = 1; }).finally(() => prisma.$disconnect());
+' >/dev/null 2>&1; then
+    echo "BERHENTI: Prisma backend tidak dapat memverifikasi koneksi Supabase sebagai manara_app."
+    return 1
+  fi
+}
+
+# Changing DATABASE_URL is a manual cutover, not an application deployment.
+assert_backend_database_config
+echo "Compose terverifikasi: API produksi dan mode database $db_mode."
 
 tagged_image() {
   local image_id
@@ -246,6 +322,8 @@ rollback_application() {
       assert_application_image "$service" "${previous_images[$service]}" || return 1
     done
     assert_database_unchanged || return 1
+    assert_backend_database_config || return 1
+    assert_external_database_connection || return 1
     echo "Image aplikasi sebelumnya kembali aktif; penanda sukses tidak dimajukan."
   fi
   [[ "$failed" == false ]]
@@ -323,8 +401,10 @@ for service in "${APP_SERVICES[@]}"; do
 done
 
 assert_database_unchanged
+assert_backend_database_config
+assert_external_database_connection
 docker compose ps backend frontend
 write_state "$DEPLOY_MARKER" "$target_sha" "${expected_images[backend]}" "${expected_images[frontend]}"
 committed=true
 rm -f -- "$DEPLOY_PENDING" || echo "PERINGATAN: penanda percobaan lama belum dapat dibersihkan."
-echo "DEPLOY BERHASIL: $target_sha. Kedua image aplikasi terverifikasi; container dan volume PostgreSQL tetap sama."
+echo "DEPLOY BERHASIL: $target_sha. Kedua image aplikasi dan mode database $db_mode terverifikasi; container dan volume PostgreSQL lokal tetap sama."
