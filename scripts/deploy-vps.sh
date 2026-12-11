@@ -2,6 +2,15 @@
 set -Eeuo pipefail
 umask 077
 
+# `bash -s` shares the script stream with child processes. A Docker command
+# that reads stdin can silently swallow the remaining health/commit steps.
+# Execute from a real file and give all ordinary child processes empty stdin.
+if [[ ! -f "${BASH_SOURCE[0]:-}" ]]; then
+  echo "BERHENTI: jalankan deploy-vps.sh dari file, bukan dari pipe/stdin."
+  exit 1
+fi
+exec </dev/null
+
 readonly REPO_DIR="/home/manara/Manara"
 readonly DEPLOY_MARKER="${HOME}/.manara-deployed-sha"
 readonly DEPLOY_PENDING="${HOME}/.manara-deploy-pending"
@@ -28,7 +37,7 @@ git fetch origin main --quiet
 origin_sha="$(git rev-parse origin/main)"
 if [[ "$target_sha" != "$origin_sha" ]]; then
   echo "LEWATI (tidak deploy) $target_sha: main sudah bergerak ke $origin_sha; workflow terbaru yang akan deploy."
-  exit 0
+  exit 75
 fi
 
 current_sha="$(git rev-parse HEAD)"
@@ -372,6 +381,12 @@ rollback_application() {
 finish() {
   local status=$?
   trap - EXIT HUP INT TERM
+  # A successful shell exit is not a successful deployment until the
+  # immutable-image marker has been written after all health checks.
+  if [[ "$status" -eq 0 && "$committed" != true ]]; then
+    echo "BERHENTI: script berakhir sebelum penanda deployment terverifikasi ditulis."
+    status=1
+  fi
   if [[ "$status" -ne 0 && "$build_started" == true && "$committed" != true ]]; then
     rollback_application || echo "PERINGATAN: rollback belum terverifikasi. Periksa container secara manual."
   fi

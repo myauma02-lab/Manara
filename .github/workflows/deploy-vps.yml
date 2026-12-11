@@ -72,7 +72,47 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Commit deployment tidak valid"; exit 1; }
-          remote_command="cd /home/manara/Manara && git fetch origin main && git show '${GITHUB_SHA}:scripts/deploy-vps.sh' | bash -s -- '${GITHUB_SHA}'"
+          # Pass a command string, not a script stream. Docker Compose may
+          # read stdin even during a detached activation.
+          remote_command=$(cat <<'REMOTE'
+          set -Eeuo pipefail
+          umask 077
+          cd /home/manara/Manara
+          git fetch origin main --quiet
+          script=$(mktemp "$HOME/.manara-deploy-script.XXXXXX")
+          trap 'rm -f -- "$script"' EXIT
+          git show "${target_sha}:scripts/deploy-vps.sh" > "$script"
+          bash -n "$script"
+          if bash "$script" "$target_sha" </dev/null; then
+            :
+          else
+            status=$?
+            if [[ "$status" -eq 75 && "$(git rev-parse origin/main)" != "$target_sha" ]]; then
+              echo "LEWATI: target bukan main terbaru; tidak ada deployment pada run ini."
+              exit 0
+            fi
+            exit "$status"
+          fi
+          # Independently confirm the success marker and actual running images.
+          # A zero exit code or 'Container Started' is insufficient.
+          mapfile -t marker < "$HOME/.manara-deployed-sha"
+          if [[ "${#marker[@]}" -ne 3 || "${marker[0]:-}" != "$target_sha" ]]; then
+            echo "BERHENTI: penanda deployment belum sesuai commit target."
+            exit 1
+          fi
+          containers=(manara_api manara_web)
+          for i in 0 1; do
+            expected="${marker[$((i + 1))]}"
+            [[ "$expected" =~ ^sha256:[a-f0-9]{64}$ ]] || exit 1
+            actual=$(docker inspect "${containers[$i]}" --format '{{.State.Status}}|{{.Image}}')
+            if [[ "$actual" != "running|$expected" ]]; then
+              echo "BERHENTI: image container aktif tidak cocok dengan penanda deployment."
+              exit 1
+            fi
+          done
+          echo "PENANDA DEPLOYMENT DAN IMAGE AKTIF TERVERIFIKASI: $target_sha"
+          REMOTE
+          )
           ssh -T \
             -i "$MANARA_SSH_KEY_FILE" \
             -p "$VPS_PORT" \
@@ -84,4 +124,4 @@ jobs:
             -o ServerAliveInterval=30 \
             -o ServerAliveCountMax=180 \
             "$VPS_USER@$VPS_HOST" \
-            "set -euo pipefail; $remote_command"
+            "target_sha='$GITHUB_SHA'; $remote_command" </dev/null
