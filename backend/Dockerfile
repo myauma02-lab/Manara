@@ -1,4 +1,4 @@
-FROM node:20-bookworm
+FROM node:24-bookworm
 
 WORKDIR /app
 
@@ -15,6 +15,6 @@ COPY . .
 
 RUN npm run build
 
-EXPOSE 8080
+EXPOSE 5000
 
 CMD ["npm","start"]

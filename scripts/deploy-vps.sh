@@ -281,6 +281,47 @@ assert_application_image() {
   [[ "$running" == "$expected" && "$tagged" == "$expected" ]]
 }
 
+# Probe newly built images before replacing the live containers. This keeps
+# a runtime upgrade failure (including Prisma's native engine) out of the
+# activation phase. The database probe only performs reads, and run containers
+# do not publish service ports or start their dependencies.
+preflight_built_image() {
+  local service="$1" image="${expected_images[$1]}"
+  if ! docker run --rm --pull never --network none "$image" node -e '
+const major = Number(process.versions.node.split(".")[0]);
+if (major < 24 || major % 2 !== 0) process.exit(1);
+if (process.argv[1] === "frontend" && !require("node:fs").existsSync("/app/server.js")) process.exit(1);
+console.log("Runtime kandidat:", process.version);
+' "$service"; then
+    echo "BERHENTI: runtime kandidat $service belum sesuai."
+    return 1
+  fi
+  if [[ "$service" == backend ]]; then
+    if ! timeout 60s docker run --rm --pull never --network none "$image" node --test tests/r2Storage.test.cjs tests/r2MigrationCopy.test.cjs; then
+      echo "BERHENTI: pengujian storage kandidat backend gagal."
+      return 1
+    fi
+    if ! timeout 60s docker compose run --rm --no-deps --pull never -T backend node -e '
+const { createHash } = require("node:crypto");
+const { PrismaClient } = require("@prisma/client");
+const p = new PrismaClient();
+(async () => {
+  const fingerprint = createHash("sha256").update(process.env.DATABASE_URL || "").digest("hex");
+  if (fingerprint !== process.argv[2]) throw Error("database-config");
+  const [r] = await p.$queryRaw`SELECT current_database() AS db, current_user AS role`;
+  const expectedDb = process.argv[1] === "supabase" ? "postgres" : "manara_db";
+  if (r.db !== expectedDb || r.role !== "manara_app") throw Error("database-identity");
+  await p.siteSetting.count();
+  if (process.env.STORAGE_PROVIDER === "r2") require("./dist/src/services/r2Storage").assertR2Configuration();
+})().catch(() => { process.exitCode = 1; }).finally(() => p.$disconnect());
+' "$db_mode" "$configured_db_fingerprint" >/dev/null 2>&1; then
+      echo "BERHENTI: kandidat backend gagal memverifikasi Prisma atau konfigurasi storage; container produksi belum diganti."
+      return 1
+    fi
+    echo "Kandidat backend: koneksi database read-only dan konfigurasi storage terverifikasi."
+  fi
+}
+
 # Snapshot previous application images for rollback, without modifying the DB.
 previous_images[backend]="$(docker inspect manara_api --format '{{.Image}}')"
 previous_images[frontend]="$(docker inspect manara_web --format '{{.Image}}')"
@@ -356,6 +397,9 @@ if [[ "${#services[@]}" -gt 0 ]]; then
     expected_images[$service]="$(tagged_image "$service")" || {
       echo "BERHENTI: image hasil build $service tidak dapat diverifikasi."; exit 1;
     }
+  done
+  for service in "${services[@]}"; do
+    preflight_built_image "$service"
   done
 
   assert_database_unchanged
