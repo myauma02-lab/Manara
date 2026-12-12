@@ -6,12 +6,13 @@ on:
     paths:
       - 'backend/**'
       - 'frontend/**'
+      - 'deploy/academy-staging/deploy-frontend.sh'
       - '.github/workflows/build-academy-staging.yml'
   workflow_dispatch:
 
 concurrency:
   group: academy-staging-images-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -66,3 +67,29 @@ jobs:
           docker push "$MA05_FRONTEND_IMAGE"
           printf 'Image untuk berkas konfigurasi staging\n\n```dotenv\nMA05_BACKEND_IMAGE=%s\nMA05_FRONTEND_IMAGE=%s\n```\n' \
             "$MA05_BACKEND_IMAGE" "$MA05_FRONTEND_IMAGE" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Update public Academy frontend on the VPS
+        if: github.event_name == 'push' && vars.MANARA_DEPLOY_ENABLED == 'true'
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_PORT: ${{ secrets.VPS_PORT }}
+          VPS_SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$VPS_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ && "$VPS_USER" =~ ^[A-Za-z_][A-Za-z0-9_-]*$ && "$VPS_PORT" =~ ^[0-9]{1,5}$ ]]
+          [[ -n "$VPS_SSH_PRIVATE_KEY" && -n "$VPS_KNOWN_HOSTS" && -n "$GHCR_TOKEN" ]]
+          key="$RUNNER_TEMP/academy-deploy-key"
+          known_hosts="$RUNNER_TEMP/academy-known-hosts"
+          trap 'rm -f -- "$key" "$known_hosts"' EXIT
+          printf '%s\n' "$VPS_SSH_PRIVATE_KEY" > "$key"
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$known_hosts"
+          printf -v remote_command 'bash -c %q -- %q %q' "$(cat deploy/academy-staging/deploy-frontend.sh)" "$GITHUB_SHA" "$GITHUB_ACTOR"
+          printf '%s\n' "$GHCR_TOKEN" | ssh -T -i "$key" -p "$VPS_PORT" \
+            -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$known_hosts" -o ConnectTimeout=20 \
+            -o ServerAliveInterval=30 -o ServerAliveCountMax=6 \
+            "$VPS_USER@$VPS_HOST" "$remote_command"

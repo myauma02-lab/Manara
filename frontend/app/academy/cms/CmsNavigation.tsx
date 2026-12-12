@@ -1,5 +1,4 @@
 import Link from 'next/link';
-import AcademyLogout from '../AcademyLogout';
 import styles from '../academy.module.css';
 
 export default function CmsNavigation({ name, canManageSeries, current }: {
@@ -16,7 +15,6 @@ export default function CmsNavigation({ name, canManageSeries, current }: {
         <Link href="/academy">Lihat Academy ↗</Link>
       </nav>
       <small>{name}<br />{canManageSeries ? 'Admin Course / Editor' : 'Penulis'}</small>
-      <AcademyLogout />
     </aside>
   );
 }

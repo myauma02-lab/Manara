@@ -3,7 +3,6 @@ import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { ACADEMY_COOKIE, academyPageMember, academyBackend } from '../../../lib/server/academy';
 import { enrollmentDto, type Enrollment } from '../../../lib/academy/contracts';
-import AcademyLogout from '../AcademyLogout';
 import { CourseArt, ProgressBar } from '../CourseElements';
 import styles from '../academy.module.css';
 
@@ -63,7 +62,6 @@ export default async function AcademySaya() {
           <Link href="/academy#katalog">Jelajahi kursus ↗</Link>
           <Link href="/academy#seri">Seri pembelajaran ↗</Link>
         </nav>
-        <AcademyLogout />
       </aside>
       <section className={styles.workspace}>
         <div className={styles.learnerDashboard}>
