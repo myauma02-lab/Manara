@@ -17,7 +17,7 @@ export default function AdminFounderPage() {
   const [loading, setLoading] = useState(true);
 
   const load = () => {
-    foundersApi.list()
+    foundersApi.all()
       .then(r => setFounders(r.data.data))
       .catch(() => {})
       .finally(() => setLoading(false));

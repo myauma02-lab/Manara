@@ -1,0 +1,68 @@
+name: Build Manara Academy staging images
+
+on:
+  push:
+    branches: [codex/academy-mvp]
+    paths:
+      - 'backend/**'
+      - 'frontend/**'
+      - '.github/workflows/build-academy-staging.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: academy-staging-images-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/codex/academy-mvp'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      packages: write
+    env:
+      SITE_ORIGIN: https://academy.manarainstitute.id
+      MEDIA_ORIGIN: ${{ vars.ACADEMY_STAGING_MEDIA_ORIGIN }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Build images for the VPS
+        run: |
+          set -euo pipefail
+          node -e '
+            const origin = process.env.MEDIA_ORIGIN;
+            try {
+              const url = new URL(origin);
+              if (url.protocol !== "https:" || url.origin !== origin) throw new Error();
+            } catch {
+              console.error("Isi ACADEMY_STAGING_MEDIA_ORIGIN dengan origin HTTPS bucket publik staging tanpa garis miring di akhir.");
+              process.exit(1);
+            }
+          '
+          image_prefix="ghcr.io/${GITHUB_REPOSITORY,,}-academy-staging"
+          backend_image="$image_prefix-backend:$GITHUB_SHA"
+          frontend_image="$image_prefix-frontend:$GITHUB_SHA"
+          docker build --platform linux/amd64 --tag "$backend_image" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" backend
+          docker build --platform linux/amd64 --tag "$frontend_image" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --build-arg "NEXT_PUBLIC_API_URL=$SITE_ORIGIN/api" \
+            --build-arg "NEXT_PUBLIC_SITE_URL=$SITE_ORIGIN" \
+            --build-arg "MANARA_MEDIA_ORIGIN=$MEDIA_ORIGIN" frontend
+          printf 'MA05_BACKEND_IMAGE=%s\nMA05_FRONTEND_IMAGE=%s\n' "$backend_image" "$frontend_image" >> "$GITHUB_ENV"
+
+      - name: Publish the two staging images
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker push "$MA05_BACKEND_IMAGE"
+          docker push "$MA05_FRONTEND_IMAGE"
+          printf 'Image untuk berkas konfigurasi staging\n\n```dotenv\nMA05_BACKEND_IMAGE=%s\nMA05_FRONTEND_IMAGE=%s\n```\n' \
+            "$MA05_BACKEND_IMAGE" "$MA05_FRONTEND_IMAGE" >> "$GITHUB_STEP_SUMMARY"

@@ -10,6 +10,7 @@ export default function EditProjectPage() {
   const router = useRouter();
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [coverFile, setCoverFile] = useState<File | null>(null);
   const [coverPreview, setCoverPreview] = useState<string | null>(null);
   const [tagsInput, setTagsInput] = useState("");
@@ -25,8 +26,9 @@ export default function EditProjectPage() {
   });
 
   useEffect(() => {
-    projectsApi.list().then(r => {
-      const project = r.data.data.find((p: any) => p.id === id);
+    setLoadError(false);
+    projectsApi.adminDetail(String(id)).then(r => {
+      const project = r.data.data;
       if (project) {
         setForm({
           title: project.title || "",
@@ -40,8 +42,8 @@ export default function EditProjectPage() {
         });
         setTagsInput((project.tags || []).join(", "));
         if (project.coverImage) setCoverPreview(project.coverImage);
-      }
-    }).finally(() => setLoading(false));
+      } else setLoadError(true);
+    }).catch(() => setLoadError(true)).finally(() => setLoading(false));
   }, [id]);
 
   const handleCover = (file: File) => {
@@ -90,6 +92,7 @@ export default function EditProjectPage() {
   };
 
   if (loading) return <div style={{ padding: "40px", color: "#7A9AA5" }}>Memuat proyek...</div>;
+  if (loadError) return <div role="alert" style={{ padding: "40px" }}>Proyek tidak dapat dimuat. <Link href="/admin/project">Kembali</Link></div>;
 
   return (
     <div style={{ padding: "40px", maxWidth: "800px" }}>

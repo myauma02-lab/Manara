@@ -27,8 +27,12 @@ export const useAuthStore = create<AuthStore>()(
       setAuth: (user, token) =>
         set({ user, token, isAuthenticated: true }),
 
-      logout: () =>
-        set({ user: null, token: null, isAuthenticated: false }),
+      logout: () => {
+        // Best effort: revoke a bridged Academy staff session without logging
+        // out an independent Google participant sharing this browser.
+        if (typeof window !== 'undefined') void fetch('/api/academy/session/logout', { method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({staffOnly:true}),keepalive:true }).catch(()=>{});
+        set({ user: null, token: null, isAuthenticated: false });
+      },
     }),
     { name: "manara-auth" }
   )

@@ -28,6 +28,7 @@ import fellowRoutes from "./routes/fellows";
 import infoRoutes from "./routes/info";
 import financeRoutes from "./routes/finance";
 import hrRoutes from "./routes/hr";
+import academyRoutes from "./academy/routes";
 import { errorHandler } from "./middleware/errorHandler";
 import { assertR2Configuration } from "./services/r2Storage";
 
@@ -53,6 +54,14 @@ const allowedOrigins = [
   "https://www.manarainstitute.id",
   "https://vps.manarainstitute.id",
 ];
+const academyOrigin = process.env.ACADEMY_SITE_ORIGIN;
+if (academyOrigin) {
+  const site = new URL(academyOrigin);
+  if (site.protocol !== "https:" || academyOrigin.replace(/\/$/, "") !== site.origin) {
+    throw new Error("ACADEMY_SITE_ORIGIN harus berupa origin HTTPS");
+  }
+  allowedOrigins.push(site.origin);
+}
 
 app.use(
   cors({
@@ -83,7 +92,10 @@ app.use(
 
 // ================= Middleware =================
 
-app.use(morgan("combined"));
+// Do not log query strings or referrers: OAuth authorization codes and signed
+// media URLs can carry credentials in them. Keep method/path/status for ops.
+morgan.token("safe-path", req => (req.url || "").split("?")[0]);
+app.use(morgan(':remote-addr - :remote-user [:date[clf]] ":method :safe-path HTTP/:http-version" :status :res[content-length]'));
 app.use(express.json({ limit: "10mb" }));
 app.use(express.urlencoded({ extended: true, limit: "10mb" }));
 
@@ -113,6 +125,7 @@ app.use("/api/fellows", fellowRoutes);
 app.use("/api/info", infoRoutes);
 app.use("/api/finance", financeRoutes);
 app.use("/api/hr", hrRoutes);
+app.use("/api/academy", academyRoutes);
 app.get("/api/health", (_req, res) => {
   res.json({
     status: "ok",
@@ -125,9 +138,11 @@ app.get("/api/health", (_req, res) => {
 
 app.use(errorHandler);
 
-app.listen(PORT, () => {
-  console.log(`🏛️  Manara API running on port ${PORT}`);
-  console.log(`📖 Environment: ${process.env.NODE_ENV}`);
-});
+if (require.main === module || process.env.TS_NODE_DEV === "true") {
+  app.listen(PORT, () => {
+    console.log(`🏛️  Manara API running on port ${PORT}`);
+    console.log(`📖 Environment: ${process.env.NODE_ENV}`);
+  });
+}
 
 export default app;

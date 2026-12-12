@@ -1,0 +1,88 @@
+name: manara-academy-staging
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: academy_stage_owner
+      POSTGRES_DB: manara_academy_staging
+      POSTGRES_PASSWORD: ${MA05_DB_OWNER_PASSWORD:?Isi password owner database staging}
+      MA05_DB_APP_PASSWORD: ${MA05_DB_APP_PASSWORD:?Isi password role manara_app staging}
+    volumes:
+      - stage_pgdata:/var/lib/postgresql/data
+      - ./init-db.sh:/docker-entrypoint-initdb.d/01-manara-role.sh:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "academy_stage_owner", "-d", "manara_academy_staging"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+
+  migrate:
+    image: ${MA05_BACKEND_IMAGE:-manara-academy-staging-backend:local}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://academy_stage_owner:${MA05_DB_OWNER_PASSWORD:?Isi password owner database staging}@postgres:5432/manara_academy_staging?schema=public
+    command:
+      - sh
+      - -ec
+      - |
+        ./node_modules/.bin/prisma migrate deploy --schema prisma/schema.prisma
+        printf '%s\n' 'REVOKE ALL ON TABLE public._prisma_migrations FROM manara_app;' |
+          ./node_modules/.bin/prisma db execute --stdin --schema prisma/schema.prisma
+
+  backend:
+    image: ${MA05_BACKEND_IMAGE:-manara-academy-staging-backend:local}
+    build:
+      context: ../../backend
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:5505:5000"
+    environment:
+      NODE_ENV: production
+      PORT: "5000"
+      DATABASE_URL: postgresql://manara_app:${MA05_DB_APP_PASSWORD:?Isi password role manara_app staging}@postgres:5432/manara_academy_staging?schema=public
+      JWT_SECRET: ${MA05_STAFF_JWT_SECRET:?Isi JWT secret staging}
+      ACADEMY_AUTH_ENABLED: "true"
+      ACADEMY_REGISTRATION_ENABLED: ${MA05_REGISTRATION_ENABLED:-false}
+      ACADEMY_SITE_ORIGIN: ${MA05_SITE_ORIGIN:?Isi origin HTTPS staging}
+      ACADEMY_BFF_SECRET: ${MA05_BFF_SECRET:?Isi BFF secret staging}
+      ACADEMY_GOOGLE_CLIENT_ID: ${MA05_GOOGLE_CLIENT_ID:-}
+      ACADEMY_GOOGLE_CLIENT_SECRET: ${MA05_GOOGLE_CLIENT_SECRET:-}
+      MANARA_PUBLIC_API_ORIGIN: ${MA05_SITE_ORIGIN:?Isi origin HTTPS staging}
+      STORAGE_PROVIDER: r2
+      R2_ENDPOINT: ${MA05_R2_ENDPOINT:?Isi endpoint akun R2 staging}
+      R2_ACCESS_KEY_ID: ${MA05_R2_ACCESS_KEY_ID:?Isi access key bucket staging}
+      R2_SECRET_ACCESS_KEY: ${MA05_R2_SECRET_ACCESS_KEY:?Isi secret key bucket staging}
+      R2_PUBLIC_BUCKET: ${MA05_R2_PUBLIC_BUCKET:?Isi nama bucket publik staging}
+      R2_PRIVATE_BUCKET: ${MA05_R2_PRIVATE_BUCKET:?Isi nama bucket privat staging}
+      R2_PUBLIC_BASE_URL: ${MA05_R2_PUBLIC_ORIGIN:?Isi origin publik R2 staging}
+
+  frontend:
+    image: ${MA05_FRONTEND_IMAGE:-manara-academy-staging-frontend:local}
+    build:
+      context: ../../frontend
+      args:
+        NEXT_PUBLIC_API_URL: ${MA05_SITE_ORIGIN:?Isi origin HTTPS staging}/api
+        NEXT_PUBLIC_SITE_URL: ${MA05_SITE_ORIGIN:?Isi origin HTTPS staging}
+        MANARA_MEDIA_ORIGIN: ${MA05_R2_PUBLIC_ORIGIN:?Isi origin publik R2 staging}
+    depends_on:
+      backend:
+        condition: service_started
+    ports:
+      - "127.0.0.1:3505:3000"
+    environment:
+      HOSTNAME: "0.0.0.0"
+      NODE_ENV: production
+      NEXT_PUBLIC_API_URL: ${MA05_SITE_ORIGIN:?Isi origin HTTPS staging}/api
+      INTERNAL_API_URL: http://backend:5000/api
+      ACADEMY_AUTH_ENABLED: "true"
+      ACADEMY_SITE_ORIGIN: ${MA05_SITE_ORIGIN:?Isi origin HTTPS staging}
+      ACADEMY_BFF_SECRET: ${MA05_BFF_SECRET:?Isi BFF secret staging}
+      ACADEMY_BACKEND_URL: http://backend:5000/api
+
+volumes:
+  stage_pgdata:

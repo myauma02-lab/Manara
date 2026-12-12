@@ -23,7 +23,7 @@ export default function EditFounderPage() {
 
   useEffect(() => {
     // Load semua founder lalu cari yang punya id ini
-    foundersApi.list()
+    foundersApi.all()
       .then(r => {
         const all = r.data.data || [];
         const found = all.find((f: any) => f.id === String(id));

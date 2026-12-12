@@ -16,7 +16,7 @@ const { imageSizeFromFile } = require("image-size/fromFile") as {
 };
 
 const publicPrefixes = ["articles", "fellows", "founders", "library", "projects", "hero-backgrounds"] as const;
-const privatePrefixes = ["publications/cover", "publications/pdf", "info/cover", "info/pdf", "applications", "finance/attachments"] as const;
+const privatePrefixes = ["publications/cover", "publications/pdf", "info/cover", "info/pdf", "applications", "finance/attachments", "academy/covers", "academy/downloads"] as const;
 type PublicPrefix = (typeof publicPrefixes)[number];
 type PrivatePrefix = (typeof privatePrefixes)[number];
 export type MediaPrefix = PublicPrefix | PrivatePrefix;
@@ -38,13 +38,23 @@ export function storageProvider(): "cloudinary" | "r2" {
 }
 
 let client: S3Client | undefined;
+function httpsOrigin(value: string | undefined): string | null {
+  if (!value) return null;
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "https:" && value.replace(/\/$/, "") === parsed.origin ? parsed.origin : null;
+  } catch {
+    return null;
+  }
+}
+
 function configuration() {
   const { R2_ENDPOINT, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_PUBLIC_BUCKET, R2_PRIVATE_BUCKET, R2_PUBLIC_BASE_URL } = process.env;
   const endpoint = R2_ENDPOINT?.replace(/\/$/, "");
-  const base = R2_PUBLIC_BASE_URL?.replace(/\/$/, "");
+  const base = httpsOrigin(R2_PUBLIC_BASE_URL);
   if (!endpoint || !/^https:\/\/[a-fA-F0-9]{32}\.r2\.cloudflarestorage\.com$/.test(endpoint) ||
       !R2_ACCESS_KEY_ID || !R2_SECRET_ACCESS_KEY || !R2_PUBLIC_BUCKET || !R2_PRIVATE_BUCKET ||
-      R2_PUBLIC_BUCKET === R2_PRIVATE_BUCKET || !base || !/^https:\/\/media\.manarainstitute\.id$/.test(base)) {
+      R2_PUBLIC_BUCKET === R2_PRIVATE_BUCKET || !base) {
     throw new AppError("Konfigurasi storage R2 belum valid", 503);
   }
   if (!client) client = new S3Client({
@@ -60,6 +70,9 @@ function configuration() {
 
 export function assertR2Configuration() {
   if (storageProvider() === "r2") configuration();
+  if (process.env.MANARA_PUBLIC_API_ORIGIN && !httpsOrigin(process.env.MANARA_PUBLIC_API_ORIGIN)) {
+    throw new AppError("MANARA_PUBLIC_API_ORIGIN harus berupa origin HTTPS", 503);
+  }
 }
 
 function privateKey(value: string, allowed: readonly string[] = privatePrefixes): string | null {
@@ -94,7 +107,8 @@ export function publishedMediaUrl(value: string | null | undefined) {
   if (!key) return value;
   // A stable URL. The gateway checks the current database publication status on
   // each request before issuing a short-lived R2 URL.
-  return `https://api.manarainstitute.id/api/media/published/${key}`;
+  const origin = httpsOrigin(process.env.MANARA_PUBLIC_API_ORIGIN) ?? "https://api.manarainstitute.id";
+  return `${origin}/api/media/published/${key}`;
 }
 
 const mimeExt: Record<string, string> = {
@@ -127,11 +141,13 @@ async function inspectFile(path: string, mimeType: string) {
 export async function storeR2File(path: string, mimeType: string, prefix: MediaPrefix) {
   const actualMime = mimeType === "application/octet-stream" && prefix === "info/pdf" ? "application/pdf" : mimeType;
   const acceptsType = prefix === "applications" ? !actualMime.startsWith("image/") :
-    prefix.endsWith("/pdf") || prefix === "finance/attachments" ? actualMime === "application/pdf" :
+    prefix.endsWith("/pdf") || prefix === "finance/attachments" || prefix === "academy/downloads" ? actualMime === "application/pdf" :
     actualMime.startsWith("image/");
   if (!acceptsType) throw new AppError("Format file tidak sesuai lokasi penyimpanan", 400);
   const ratio = await inspectFile(path, actualMime);
   const { size } = await stat(path);
+  if (prefix === "academy/covers" && (!ratio || Math.abs(ratio - 1.5) > 0.01 || !["image/jpeg","image/png","image/webp"].includes(actualMime) || size > 5*1024*1024)) throw new AppError("Cover Academy harus JPEG/PNG/WebP 3:2, maksimal 5 MiB", 422);
+  if (prefix === "academy/downloads" && size > 20*1024*1024) throw new AppError("PDF maksimal 20 MiB", 413);
   if (!size) throw new AppError("File kosong", 400);
   const key = `${prefix}/${randomUUID()}.${mimeExt[actualMime]}`;
   const isPrivate = privateKeyPattern.test(key);
@@ -144,7 +160,7 @@ export async function storeR2File(path: string, mimeType: string, prefix: MediaP
       Bucket: bucket, Key: key, Body: body, ContentLength: size,
       ContentType: actualMime,
       CacheControl: isPrivate ? "private, no-store" : "public, max-age=31536000, immutable",
-      ...(prefix === "applications" || prefix === "finance/attachments" ? { ContentDisposition: "attachment" } : {}),
+      ...(prefix === "applications" || prefix === "finance/attachments" || prefix === "academy/downloads" ? { ContentDisposition: "attachment" } : {}),
     }));
   } catch { throw new AppError("Gagal menyimpan media ke R2", 502); }
   finally { body.destroy(); }

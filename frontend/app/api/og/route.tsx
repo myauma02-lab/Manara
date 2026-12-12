@@ -6,9 +6,9 @@ export const runtime = "edge";
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
-  const title = searchParams.get("title") || "Manara";
-  const subtitle = searchParams.get("subtitle") || "Shaping Ideas for the Public Sphere";
-  const type = searchParams.get("type") || "Artikel";
+  const title = (searchParams.get("title") || "Manara").slice(0, 180);
+  const subtitle = (searchParams.get("subtitle") || "Shaping Ideas for the Public Sphere").slice(0, 240);
+  const type = (searchParams.get("type") || "Artikel").slice(0, 48);
 
   return new ImageResponse(
     (

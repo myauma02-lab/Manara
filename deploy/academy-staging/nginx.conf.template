@@ -1,0 +1,31 @@
+log_format academy_stage '$remote_addr - $request_method $uri $status $body_bytes_sent';
+
+server {
+    listen 443 ssl;
+    server_name __STAGING_HOST__;
+    ssl_certificate __STAGING_CERTIFICATE__;
+    ssl_certificate_key __STAGING_PRIVATE_KEY__;
+    access_log /var/log/nginx/manara-academy-staging.log academy_stage;
+    add_header X-Robots-Tag "noindex, nofollow" always;
+
+    allow __UAT_OR_VPN_CIDR__;
+    deny all;
+    client_max_body_size 22m;
+    proxy_read_timeout 100s;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header X-Forwarded-For $remote_addr;
+
+    location = / {
+        return 302 /academy;
+    }
+    location ^~ /api/academy/ {
+        proxy_pass http://127.0.0.1:3505;
+    }
+    location ^~ /api/ {
+        proxy_pass http://127.0.0.1:5505;
+    }
+    location / {
+        proxy_pass http://127.0.0.1:3505;
+    }
+}

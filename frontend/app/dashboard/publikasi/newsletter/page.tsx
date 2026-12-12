@@ -8,11 +8,12 @@ export default function PubNewsletterPage() {
   const [subscribers, setSubscribers] = useState<any[]>([]);
   const [loading, setLoading]         = useState(true);
   const [search, setSearch]           = useState("");
+  const [loadError, setLoadError] = useState("");
 
   useEffect(() => {
     newsletterApi.subscribers()
       .then(r => setSubscribers(r.data.data || []))
-      .catch(() => {})
+      .catch(err => setLoadError(err.response?.data?.message || "Daftar subscriber tidak dapat dimuat"))
       .finally(() => setLoading(false));
   }, []);
 
@@ -47,10 +48,11 @@ export default function PubNewsletterPage() {
           <h1 style={{ fontFamily:"Georgia,serif", fontSize:"28px", fontWeight:300, color:"#0F2830", marginBottom:"4px" }}>Newsletter</h1>
           <p style={{ fontSize:"13px", color:"#7A9AA5" }}>{subscribers.length} total subscriber</p>
         </div>
-        <button onClick={exportCSV} style={{ padding:"9px 18px", border:`1px solid ${ACCENT}30`, borderRadius:"6px", background:`${ACCENT}08`, color:ACCENT, fontSize:"12px", fontWeight:500, cursor:"pointer" }}>
+        <button onClick={exportCSV} disabled={loading || !!loadError} style={{ padding:"9px 18px", border:`1px solid ${ACCENT}30`, borderRadius:"6px", background:`${ACCENT}08`, color:ACCENT, fontSize:"12px", fontWeight:500, cursor:"pointer" }}>
           ↓ Export CSV
         </button>
       </div>
+      {loadError && <p role="alert" style={{ color: "#b42318", marginBottom: 16 }}>{loadError}</p>}
 
       {/* Stats */}
       <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:"12px", marginBottom:"20px", maxWidth:"400px" }}>

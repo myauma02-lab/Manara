@@ -13,7 +13,7 @@ model User {
   id String @id @default(cuid())
 
   email    String   @unique
-  password String
+  password String? // Google-only Academy accounts never have a dummy password
   name     String
   role     UserRole
   avatar   String?
@@ -31,6 +31,21 @@ model User {
   researchPapers ResearchPaper[] @relation("ResearchUploader")
   publications   Publication[]   @relation("PublicationAuthor")
 
+  academyIdentities AcademyIdentity[]
+  academySessions AcademySession[]
+  academyCourses AcademyCourse[] @relation("AcademyCourseOwner")
+  academyCourseRevisions AcademyCourseRevision[] @relation("AcademyCourseAuthor")
+  academyCourseReviews AcademyCourseRevision[] @relation("AcademyCourseReviewer")
+  academyCourseReleases AcademyCourseRevision[] @relation("AcademyCoursePublisher")
+  academySeries AcademySeries[] @relation("AcademySeriesOwner")
+  academySeriesRevisions AcademySeriesRevision[] @relation("AcademySeriesAuthor")
+  academySeriesReviews AcademySeriesRevision[] @relation("AcademySeriesReviewer")
+  academySeriesReleases AcademySeriesRevision[] @relation("AcademySeriesPublisher")
+  academyMedia AcademyMedia[]
+  academyEnrollments AcademyEnrollment[]
+  academyRoleChanges AcademyRoleChange[] @relation("AcademyRoleTarget")
+  academyGrants AcademyRoleChange[] @relation("AcademyRoleActor")
+
   @@map("users")
 }
 
@@ -43,6 +58,314 @@ enum UserRole {
   HR
   OPERASIONAL
   KEUANGAN
+  ACADEMY_LEARNER
+  ACADEMY_ADMIN
+}
+
+// ─── MANARA ACADEMY ────────────────────────────────────────────
+enum AcademyProvider {
+  GOOGLE
+}
+
+enum AcademySessionPurpose {
+  LEARN
+  CMS
+}
+
+enum AcademyAuthMethod {
+  GOOGLE
+  STAFF_JWT
+}
+
+enum AcademyRevisionState {
+  DRAFT
+  REVIEW
+  RELEASED
+}
+
+enum AcademyMediaKind {
+  COVER
+  DOWNLOAD
+}
+
+model AcademyIdentity {
+  id String @id @default(cuid())
+  userId String
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  provider AcademyProvider
+  subject String
+  createdAt DateTime @default(now())
+
+  @@unique([provider, subject])
+  @@unique([userId, provider])
+  @@map("academy_identities")
+}
+
+model AcademySession {
+  id String @id @default(cuid())
+  userId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String @unique
+  purpose AcademySessionPurpose
+  authMethod AcademyAuthMethod
+  createdAt DateTime @default(now())
+  expiresAt DateTime
+  revokedAt DateTime?
+
+  @@index([userId, purpose])
+  @@index([expiresAt])
+  @@index([revokedAt])
+  @@map("academy_sessions")
+}
+
+// Short-lived, atomically consumed OAuth challenge; no provider tokens stored.
+model AcademyGoogleAttempt {
+  id String @id @default(cuid())
+  stateHash String @unique
+  bindingHash String
+  nonceHash String
+  codeVerifier String
+  returnTo String
+  purpose AcademySessionPurpose
+  consent Boolean @default(false)
+  createdAt DateTime @default(now())
+  expiresAt DateTime
+
+  @@index([expiresAt])
+  @@map("academy_google_attempts")
+}
+
+model AcademyRoleChange {
+  id String @id @default(cuid())
+  userId String
+  user User @relation("AcademyRoleTarget", fields: [userId], references: [id], onDelete: Restrict)
+  actorId String
+  actor User @relation("AcademyRoleActor", fields: [actorId], references: [id], onDelete: Restrict)
+  fromRole UserRole
+  toRole UserRole
+  changedAt DateTime @default(now())
+
+  @@index([userId, changedAt])
+  @@index([actorId, changedAt])
+  @@map("academy_role_changes")
+}
+
+model AcademyCourse {
+  id String @id @default(cuid())
+  slug String @unique
+  ownerId String
+  owner User @relation("AcademyCourseOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  visible Boolean @default(false)
+  publishedRevisionId String?
+  draftRevisionId String?
+  publishedRevision AcademyCourseRevision? @relation("AcademyCoursePublished", fields: [id, publishedRevisionId], references: [courseId, id], onDelete: Restrict, onUpdate: Restrict)
+  draftRevision AcademyCourseRevision? @relation("AcademyCourseDraft", fields: [id, draftRevisionId], references: [courseId, id], onDelete: Restrict, onUpdate: Restrict)
+  revisions AcademyCourseRevision[] @relation("AcademyCourseRevisions")
+  lessons AcademyLessonIdentity[]
+  seriesItems AcademySeriesCourse[]
+  media AcademyMedia[]
+  enrollments AcademyEnrollment[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([id, publishedRevisionId])
+  @@unique([id, draftRevisionId])
+  @@index([visible, slug])
+  @@index([ownerId, updatedAt])
+  @@map("academy_courses")
+}
+
+model AcademyCourseRevision {
+  id String @id @default(cuid())
+  courseId String
+  course AcademyCourse @relation("AcademyCourseRevisions", fields: [courseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  version Int
+  state AcademyRevisionState @default(DRAFT)
+  editVersion Int @default(1)
+  schemaVersion Int @default(1)
+  content Json
+  authorId String
+  author User @relation("AcademyCourseAuthor", fields: [authorId], references: [id], onDelete: Restrict)
+  reviewerId String?
+  reviewer User? @relation("AcademyCourseReviewer", fields: [reviewerId], references: [id], onDelete: Restrict)
+  publishedById String?
+  publishedBy User? @relation("AcademyCoursePublisher", fields: [publishedById], references: [id], onDelete: Restrict)
+  reviewedAt DateTime?
+  publishedAt DateTime?
+  reviewNote String?
+  changeSummary String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  publishedFor AcademyCourse? @relation("AcademyCoursePublished")
+  draftFor AcademyCourse? @relation("AcademyCourseDraft")
+  attempts AcademyQuizAttempt[]
+
+  @@unique([courseId, version])
+  @@unique([courseId, id])
+  @@index([courseId, state])
+  @@map("academy_course_revisions")
+}
+
+model AcademyLessonIdentity {
+  id String @id @default(cuid())
+  courseId String
+  course AcademyCourse @relation(fields: [courseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdAt DateTime @default(now())
+  retiredAt DateTime?
+  resumedBy AcademyEnrollment[] @relation("AcademyResumeLesson")
+  progress AcademyLessonProgress[]
+  attempts AcademyQuizAttempt[]
+
+  @@unique([courseId, id])
+  @@map("academy_lesson_identities")
+}
+
+model AcademySeries {
+  id String @id @default(cuid())
+  slug String @unique
+  ownerId String
+  owner User @relation("AcademySeriesOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  visible Boolean @default(false)
+  publishedRevisionId String?
+  draftRevisionId String?
+  publishedRevision AcademySeriesRevision? @relation("AcademySeriesPublished", fields: [id, publishedRevisionId], references: [seriesId, id], onDelete: Restrict, onUpdate: Restrict)
+  draftRevision AcademySeriesRevision? @relation("AcademySeriesDraft", fields: [id, draftRevisionId], references: [seriesId, id], onDelete: Restrict, onUpdate: Restrict)
+  revisions AcademySeriesRevision[] @relation("AcademySeriesRevisions")
+  media AcademyMedia[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([id, publishedRevisionId])
+  @@unique([id, draftRevisionId])
+  @@index([visible, slug])
+  @@index([ownerId, updatedAt])
+  @@map("academy_series")
+}
+
+model AcademySeriesRevision {
+  id String @id @default(cuid())
+  seriesId String
+  series AcademySeries @relation("AcademySeriesRevisions", fields: [seriesId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  version Int
+  state AcademyRevisionState @default(DRAFT)
+  editVersion Int @default(1)
+  schemaVersion Int @default(1)
+  metadata Json
+  authorId String
+  author User @relation("AcademySeriesAuthor", fields: [authorId], references: [id], onDelete: Restrict)
+  reviewerId String?
+  reviewer User? @relation("AcademySeriesReviewer", fields: [reviewerId], references: [id], onDelete: Restrict)
+  publishedById String?
+  publishedBy User? @relation("AcademySeriesPublisher", fields: [publishedById], references: [id], onDelete: Restrict)
+  reviewedAt DateTime?
+  publishedAt DateTime?
+  reviewNote String?
+  changeSummary String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  publishedFor AcademySeries? @relation("AcademySeriesPublished")
+  draftFor AcademySeries? @relation("AcademySeriesDraft")
+  courses AcademySeriesCourse[]
+
+  @@unique([seriesId, version])
+  @@unique([seriesId, id])
+  @@index([seriesId, state])
+  @@map("academy_series_revisions")
+}
+
+model AcademySeriesCourse {
+  id String @id @default(cuid())
+  seriesRevisionId String
+  seriesRevision AcademySeriesRevision @relation(fields: [seriesRevisionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  courseId String
+  course AcademyCourse @relation(fields: [courseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  position Int
+  isSynthesis Boolean @default(false)
+
+  @@unique([seriesRevisionId, courseId])
+  @@unique([seriesRevisionId, position])
+  @@index([courseId])
+  @@map("academy_series_courses")
+}
+
+model AcademyMedia {
+  id String @id @default(cuid())
+  courseId String?
+  course AcademyCourse? @relation(fields: [courseId], references: [id], onDelete: Restrict)
+  seriesId String?
+  series AcademySeries? @relation(fields: [seriesId], references: [id], onDelete: Restrict)
+  privateRef String @unique
+  kind AcademyMediaKind
+  mimeType String
+  sizeBytes Int
+  alt String?
+  title String?
+  createdById String
+  createdBy User @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now())
+  readyAt DateTime?
+  deletedAt DateTime?
+
+  @@index([courseId])
+  @@index([seriesId])
+  @@map("academy_media")
+}
+
+model AcademyEnrollment {
+  id String @id @default(cuid())
+  userId String
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  courseId String
+  course AcademyCourse @relation(fields: [courseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  lastLessonId String?
+  lastLesson AcademyLessonIdentity? @relation("AcademyResumeLesson", fields: [courseId, lastLessonId], references: [courseId, id], onDelete: Restrict, onUpdate: Restrict)
+  startedAt DateTime @default(now())
+  lastActivityAt DateTime @default(now())
+  progress AcademyLessonProgress[]
+  attempts AcademyQuizAttempt[]
+
+  @@unique([userId, courseId])
+  @@unique([id, courseId])
+  @@index([userId, lastActivityAt])
+  @@index([courseId])
+  @@map("academy_enrollments")
+}
+
+model AcademyLessonProgress {
+  id String @id @default(cuid())
+  enrollmentId String
+  courseId String
+  enrollment AcademyEnrollment @relation(fields: [enrollmentId, courseId], references: [id, courseId], onDelete: Restrict, onUpdate: Restrict)
+  lessonId String
+  lesson AcademyLessonIdentity @relation(fields: [courseId, lessonId], references: [courseId, id], onDelete: Restrict, onUpdate: Restrict)
+  completedAt DateTime @default(now())
+
+  @@unique([enrollmentId, lessonId])
+  @@index([courseId, lessonId])
+  @@map("academy_lesson_progress")
+}
+
+model AcademyQuizAttempt {
+  id String @id @default(cuid())
+  enrollmentId String
+  courseId String
+  enrollment AcademyEnrollment @relation(fields: [enrollmentId, courseId], references: [id, courseId], onDelete: Restrict, onUpdate: Restrict)
+  lessonId String
+  lesson AcademyLessonIdentity @relation(fields: [courseId, lessonId], references: [courseId, id], onDelete: Restrict, onUpdate: Restrict)
+  releasedRevisionId String
+  releasedRevision AcademyCourseRevision @relation(fields: [courseId, releasedRevisionId], references: [courseId, id], onDelete: Restrict, onUpdate: Restrict)
+  blockId String
+  assessmentVersion Int
+  requestId String
+  answers Json
+  outcome Json
+  submittedAt DateTime @default(now())
+
+  @@unique([enrollmentId, blockId, assessmentVersion])
+  @@unique([enrollmentId, requestId])
+  @@index([courseId, lessonId])
+  @@index([courseId, releasedRevisionId])
+  @@map("academy_quiz_attempts")
 }
 
 // ─── FINANCE ─────────────────────────────────────────

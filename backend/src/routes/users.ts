@@ -3,7 +3,7 @@ import { Prisma, UserRole } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { prisma } from "../utils/prisma";
-import { authenticate, requireAdmin, requireSuperAdmin, type AuthRequest } from "../middleware/auth";
+import { authenticate, requireAdmin, requireSuperAdmin, STAFF_ROLES, isStaffRole, type AuthRequest } from "../middleware/auth";
 import { AppError } from "../middleware/errorHandler";
 
 const router = Router();
@@ -22,7 +22,7 @@ const userSelect = {
 } satisfies Prisma.UserSelect;
 
 const nameSchema = z.string().trim().min(1, "Nama wajib diisi");
-const roleSchema = z.nativeEnum(UserRole, { errorMap: () => ({ message: "Role tidak valid" }) });
+const roleSchema = z.enum(STAFF_ROLES, { errorMap: () => ({ message: "Role staf tidak valid" }) });
 const passwordSchema = z.string().min(8, "Password minimal 8 karakter");
 const createSchema = z.object({
   name: nameSchema,
@@ -77,7 +77,7 @@ function handleUserError(res: Response, error: unknown) {
 router.get("/", authenticate, requireAdmin, async (_req, res) => {
   res.set("Cache-Control", "private, no-store");
   try {
-    const users = await prisma.user.findMany({ select: userSelect, orderBy: { createdAt: "asc" } });
+    const users = await prisma.user.findMany({ where: { role: { in: [...STAFF_ROLES] } }, select: userSelect, orderBy: { createdAt: "asc" } });
     res.json({ success: true, data: users });
   } catch (error) {
     handleUserError(res, error);
@@ -110,7 +110,7 @@ router.put("/:id", authenticate, requireAdmin, async (req: AuthRequest, res) => 
   try {
     const user = await manageUsers(req.user!.id, ADMIN_ROLES, async tx => {
       const target = await tx.user.findUnique({ where: { id: req.params.id }, select: { id: true, role: true, isActive: true } });
-      if (!target) throw new AppError("Pengguna tidak ditemukan", 404);
+      if (!target || !isStaffRole(target.role)) throw new AppError("Pengguna staf tidak ditemukan", 404);
 
       const nextRole = data.role ?? target.role;
       const nextActive = data.isActive ?? target.isActive;
@@ -135,7 +135,11 @@ export async function resetUserPassword(req: AuthRequest, res: Response) {
   const id = req.params.id ?? req.params.userId;
   try {
     const hashed = await bcrypt.hash(parsed.data.newPassword, 12);
-    await manageUsers(req.user!.id, SUPERADMIN_ROLES, tx => tx.user.update({ where: { id }, data: { password: hashed }, select: { id: true } }));
+    await manageUsers(req.user!.id, SUPERADMIN_ROLES, async tx => {
+      const target = await tx.user.findUnique({ where: { id }, select: { role: true } });
+      if (!target || !isStaffRole(target.role)) throw new AppError("Pengguna staf tidak ditemukan", 404);
+      return tx.user.update({ where: { id }, data: { password: hashed }, select: { id: true } });
+    });
     return res.json({ success: true, message: "Password berhasil direset" });
   } catch (error) {
     return handleUserError(res, error);
@@ -149,7 +153,7 @@ router.delete("/:id", authenticate, requireSuperAdmin, async (req: AuthRequest, 
     if (req.params.id === req.user!.id) throw new AppError("Tidak bisa menghapus akun sendiri", 400);
     await manageUsers(req.user!.id, SUPERADMIN_ROLES, async tx => {
       const target = await tx.user.findUnique({ where: { id: req.params.id }, select: { id: true, role: true, isActive: true } });
-      if (!target) throw new AppError("Pengguna tidak ditemukan", 404);
+      if (!target || !isStaffRole(target.role)) throw new AppError("Pengguna staf tidak ditemukan", 404);
       await protectLastSuperadmin(tx, target);
       return tx.user.delete({ where: { id: target.id }, select: { id: true } });
     });

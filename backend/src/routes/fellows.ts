@@ -2,6 +2,7 @@ import { Router } from "express";
 import { prisma } from "../utils/prisma";
 import { authenticate, requireAdmin } from "../middleware/auth";
 import { uploadImage } from "../middleware/upload";
+import { publicFellowSelect, publicProfile } from "../services/publicProfiles";
 
 const router = Router();
 
@@ -21,16 +22,17 @@ router.get("/", async (_req, res) => {
   try {
     const fellows = await prisma.fellow.findMany({
       where: { isActive: true },
+      select: publicFellowSelect,
       orderBy: { order: "asc" },
     });
-    res.json({ success: true, data: fellows });
+    res.json({ success: true, data: fellows.map(publicProfile) });
   } catch (err: any) {
-    res.status(500).json({ message: err.message });
+    res.status(500).json({ message: "Fellow tidak dapat dimuat" });
   }
 });
 
 // GET /api/fellows/all — admin (termasuk non-aktif)
-router.get("/all", authenticate, async (_req, res) => {
+router.get("/all", authenticate, requireAdmin, async (_req, res) => {
   try {
     const fellows = await prisma.fellow.findMany({
       orderBy: { order: "asc" },
@@ -46,13 +48,15 @@ router.get("/:slug", async (req, res) => {
   try {
     const fellow = await prisma.fellow.findFirst({
       where: {
+        isActive: true,
         OR: [{ slug: req.params.slug }, { id: req.params.slug }],
       },
+      select: publicFellowSelect,
     });
     if (!fellow) return res.status(404).json({ message: "Fellow tidak ditemukan" });
-    res.json({ success: true, data: fellow });
+    res.json({ success: true, data: publicProfile(fellow) });
   } catch (err: any) {
-    res.status(500).json({ message: err.message });
+    res.status(500).json({ message: "Fellow tidak dapat dimuat" });
   }
 });
 

@@ -1,8 +1,10 @@
 'use client';
 
 import { useState } from 'react';
+import { useAuthStore } from '@/lib/store/authStore';
 
 export default function SkunkworksLab() {
+  const { token } = useAuthStore();
   const [prompt, setPrompt] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const [response, setResponse] = useState('');
@@ -12,6 +14,8 @@ export default function SkunkworksLab() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!prompt.trim()) return;
+    if (!token) { setError('Silakan masuk kembali sebagai staf.'); return; }
+    if (file && file.size > 8 * 1024 * 1024) { setError('Dokumen maksimal 8 MiB.'); return; }
 
     setIsLoading(true);
     setError('');
@@ -26,6 +30,7 @@ export default function SkunkworksLab() {
 
       const res = await fetch('/api/skunkworks', {
         method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
         // Catatan: Jangan set Content-Type secara manual saat menggunakan FormData
         body: formData,
       });
@@ -57,7 +62,7 @@ export default function SkunkworksLab() {
           {/* Input Dokumen Pendukung */}
           <div>
             <label className="block font-semibold text-gray-700 mb-2">
-              Dokumen Referensi (Opsional - PDF/Doc):
+              Dokumen Referensi (Opsional - PDF/Doc/Docx, maks. 8 MiB):
             </label>
             <input
               type="file"
@@ -76,6 +81,7 @@ export default function SkunkworksLab() {
             <textarea
               id="prompt"
               rows={5}
+              maxLength={10000}
               className="w-full p-4 border rounded-lg focus:ring-2 focus:ring-blue-500 shadow-sm"
               placeholder="Contoh: Baca dokumen kebijakan ini. Identifikasi 3 pasal yang merugikan pekerja kreatif muda..."
               value={prompt}

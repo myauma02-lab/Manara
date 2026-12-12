@@ -1,7 +1,8 @@
 import { Router } from "express";
 import { prisma } from "../utils/prisma";
-import { authenticate, requireEditor } from "../middleware/auth";
+import { authenticate, requireEditor, type AuthRequest } from "../middleware/auth";
 import { uploadImage } from "../middleware/upload";
+import { publicProjectSelect } from "../services/publicProfiles";
 import slugify from "slugify";
 
 const router = Router();
@@ -44,6 +45,7 @@ router.get("/", async (req, res) => {
     const [data, total] = await Promise.all([
       prisma.project.findMany({
         where,
+        select: publicProjectSelect,
         take,
         skip,
         orderBy: [
@@ -67,12 +69,16 @@ router.get("/", async (req, res) => {
       },
     });
   } catch (err: any) {
-    res.status(500).json({ message: err.message });
+    res.status(500).json({ message: "Proyek tidak dapat dimuat" });
   }
 });
 
 // ── GET /api/projects/admin/all — admin ─────────────
-router.get("/admin/all", authenticate, async (req, res) => {
+// Existing Ops workspace can read projects. Do not grant it Editor mutation rights.
+router.get("/admin/all", authenticate, (req: AuthRequest, res, next) => {
+  if (req.user?.role === "OPERASIONAL") return next();
+  return requireEditor(req, res, next);
+}, async (req, res) => {
   try {
     const { status, search, limit = "50", page = "1" } = req.query as any;
     const where: any = {};
@@ -96,7 +102,17 @@ router.get("/admin/all", authenticate, async (req, res) => {
 
     res.json({ success: true, data, pagination: { total, pages: Math.ceil(total / take) } });
   } catch (err: any) {
-    res.status(500).json({ message: err.message });
+    res.status(500).json({ message: "Proyek tidak dapat dimuat" });
+  }
+});
+
+router.get("/admin/:id", authenticate, requireEditor, async (req, res) => {
+  try {
+    const project = await prisma.project.findUnique({ where: { id: req.params.id } });
+    if (!project) return res.status(404).json({ message: "Proyek tidak ditemukan" });
+    return res.json({ success: true, data: project });
+  } catch {
+    return res.status(500).json({ message: "Proyek tidak dapat dimuat" });
   }
 });
 
@@ -105,16 +121,18 @@ router.get("/:slug", async (req, res) => {
   try {
     const project = await prisma.project.findFirst({
       where: {
+        isPublic: true,
         OR: [
           { slug: req.params.slug },
           { id: req.params.slug },
         ],
       },
+      select: publicProjectSelect,
     });
     if (!project) return res.status(404).json({ message: "Proyek tidak ditemukan" });
     res.json({ success: true, data: project });
   } catch (err: any) {
-    res.status(500).json({ message: err.message });
+    res.status(500).json({ message: "Proyek tidak dapat dimuat" });
   }
 });
 

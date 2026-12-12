@@ -1,3 +1,14 @@
+function configuredImageHost(value, pathname) {
+  if (!value) return [];
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) return [];
+    return [{ protocol: "https", hostname: url.hostname, port: url.port, pathname }];
+  } catch {
+    return [];
+  }
+}
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   output: "standalone",
@@ -7,6 +18,8 @@ const nextConfig = {
 
   images: {
     remotePatterns: [
+      ...configuredImageHost(process.env.NEXT_PUBLIC_API_URL, "/api/media/published/**"),
+      ...configuredImageHost(process.env.MANARA_MEDIA_ORIGIN, "/**"),
       {
         protocol: "https",
         hostname: "res.cloudinary.com",
@@ -27,6 +40,15 @@ const nextConfig = {
     ],
   },
 
+  async headers() {
+    return [{
+      source: "/academy/:path*",
+      headers: [
+        { key: "Content-Security-Policy", value: "frame-src 'self' https://www.youtube-nocookie.com https://player.vimeo.com; object-src 'none'; base-uri 'self'; frame-ancestors 'self'" },
+        { key: "Referrer-Policy", value: "no-referrer" },
+      ],
+    }];
+  },
   async redirects() {
     return [
       { source: "/admin/artikel/new", destination: "/admin/publikasi/new?format=PERSPECTIVE", permanent: false },

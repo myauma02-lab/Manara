@@ -166,6 +166,7 @@ export const usersApi = {
 // ── Founder API update ──
 export const foundersApi = {
   list: () => api.get("/founders"),
+  all: () => api.get("/founders/all"),
   detail: (slug: string) => api.get(`/founders/${slug}`),
   create: (data: FormData) => api.post("/founders", data),
   update: (id: string, data: FormData) => api.put(`/founders/${id}`, data),
@@ -178,6 +179,7 @@ export const projectsApi = {
 
   adminList: (params?: {status?: string; search?: string; limit?: number; page?: number;
   }) => api.get("/projects/admin/all", { params }),
+  adminDetail: (id: string) => api.get(`/projects/admin/${encodeURIComponent(id)}`),
 
   detail: (slug: string) => api.get(`/projects/${slug}`),
   create: (data: FormData) => api.post("/projects", data),

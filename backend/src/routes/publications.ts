@@ -1,7 +1,7 @@
 import { Router, type Response } from "express";
 import { body, query } from "express-validator";
 import { prisma } from "../utils/prisma";
-import { authenticate, requireEditor, requirePublikasi } from "../middleware/auth";
+import { authenticate, authenticateStaff, requireEditor, requirePublikasi } from "../middleware/auth";
 import { uploadPublication } from "../middleware/upload";
 import { validate } from "../middleware/validate";
 import { AppError } from "../middleware/errorHandler";
@@ -432,9 +432,9 @@ router.delete("/:id/versions/:versionId/draft", authenticate, requirePublikasi, 
   }
 });
 
-// ── POST /api/publications/submit ── (siapa pun yang login, langsung masuk antrian REVIEW)
+// ── POST /api/publications/submit ── (staf internal, masuk antrian REVIEW)
 router.post("/submit",
-  authenticate,
+  authenticateStaff,
   uploadPublication.fields([
     { name: "cover", maxCount: 1 },
     { name: "pdf", maxCount: 1 },

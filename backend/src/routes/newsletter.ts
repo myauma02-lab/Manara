@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { prisma } from "../utils/prisma";
+import { authenticateStaff, requireEditor } from "../middleware/auth";
 import {
   sendNewsletterConfirmation,
   sendNewSubscriberNotification,
@@ -12,7 +13,8 @@ router.post("/subscribe", async (req, res) => {
   try {
     const { email, name } = req.body;
 
-    if (!email || !email.includes("@")) {
+    if (typeof email !== "string" || !email.includes("@") || email.length > 254 ||
+        (name != null && (typeof name !== "string" || name.length > 160))) {
       return res.status(400).json({ message: "Email tidak valid" });
     }
 
@@ -47,14 +49,15 @@ router.post("/subscribe", async (req, res) => {
 });
 
 // GET /api/newsletter/subscribers (admin only)
-router.get("/subscribers", async (_req, res) => {
+router.get("/subscribers", authenticateStaff, requireEditor, async (_req, res) => {
   try {
     const subscribers = await prisma.newsletterSubscriber.findMany({
+      select: { id: true, email: true, name: true, status: true, confirmedAt: true, createdAt: true },
       orderBy: { createdAt: "desc" },
     });
     res.json({ success: true, data: subscribers, total: subscribers.length });
   } catch (err: any) {
-    res.status(500).json({ message: err.message });
+    res.status(500).json({ message: "Daftar subscriber tidak dapat dimuat" });
   }
 });
 

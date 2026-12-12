@@ -7,7 +7,7 @@ import jwt from "jsonwebtoken";
 
 import { prisma } from "../utils/prisma";
 import { validate } from "../middleware/validate";
-import { authenticate, AuthRequest, requireSuperAdmin } from "../middleware/auth";
+import { authenticate, AuthRequest, requireSuperAdmin, isStaffRole, STAFF_AUDIENCE } from "../middleware/auth";
 import userRoutes, { resetUserPassword } from "./users";
 
 const router = Router();
@@ -23,7 +23,7 @@ router.post(
       const { email, password } = req.body;
 
       const user = await prisma.user.findUnique({ where: { email } });
-      if (!user || !user.isActive) {
+      if (!user || !user.isActive || !isStaffRole(user.role) || !user.password) {
         return res.status(401).json({ message: "Email atau password salah" });
       }
 
@@ -44,10 +44,10 @@ router.post(
       const token = jwt.sign(
         { id: user.id, role: user.role },
         process.env.JWT_SECRET,
-        { expiresIn: "7d" }
+        { expiresIn: "7d", algorithm: "HS256", audience: STAFF_AUDIENCE }
       );
 
-      res.json({
+      res.set("Cache-Control", "private, no-store").json({
         success: true,
         token,
         user: {
@@ -150,7 +150,7 @@ router.post("/change-password",
 
       // Ambil user dengan password
       const user = await prisma.user.findUnique({ where: { id: userId } });
-      if (!user) return res.status(404).json({ message: "User tidak ditemukan" });
+      if (!user || !isStaffRole(user.role) || !user.password || !user.isActive) return res.status(404).json({ message: "User staf tidak ditemukan" });
 
       // Verifikasi password lama
       const isValid = await bcrypt.compare(currentPassword, user.password);

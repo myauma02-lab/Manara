@@ -15,7 +15,7 @@ export default function AdminProjectPage() {
   const [loading, setLoading] = useState(true);
 
   const load = () => {
-    projectsApi.list()
+    projectsApi.adminList({ limit: 100 })
       .then(r => setProjects(r.data.data))
       .catch(() => {})
       .finally(() => setLoading(false));

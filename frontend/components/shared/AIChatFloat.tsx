@@ -50,6 +50,7 @@ export default function AIChatFloat() {
   const sendMessage = async (text?: string) => {
     const messageText = text || input.trim();
     if (!messageText || loading) return;
+    if (messageText.length > 4000) { setErrorMsg("Pesan maksimal 4.000 karakter."); return; }
 
     setErrorMsg(null);
 
@@ -66,13 +67,13 @@ export default function AIChatFloat() {
     setShowWelcome(false);
 
     try {
-      const res = await fetch("api/chat", {
+      const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          messages: updatedMessages.map(m => ({
+          messages: updatedMessages.slice(-20).map(m => ({
             role: m.role,
-            content: m.content,
+            content: m.content.slice(0, 4000),
           })),
         }),
       });

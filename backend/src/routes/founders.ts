@@ -2,6 +2,7 @@ import { Router } from "express";
 import { prisma } from "../utils/prisma";
 import { authenticate, requireAdmin } from "../middleware/auth";
 import { uploadImage } from "../middleware/upload";
+import { publicFounderSelect, publicProfile } from "../services/publicProfiles";
 
 const router = Router();
 
@@ -9,13 +10,25 @@ const router = Router();
 router.get("/", async (_req, res) => {
   try {
     const founders = await prisma.founder.findMany({
+      where: { isActive: true },
+      select: publicFounderSelect,
       orderBy: { order: "asc" },
     });
-    res.json({ success: true, data: founders });
+    res.json({ success: true, data: founders.map(publicProfile) });
   } catch {
     res.status(500).json({ message: "Server error" });
   }
 }); 
+
+// Admin must still be able to view and edit inactive profiles.
+router.get("/all", authenticate, requireAdmin, async (_req, res) => {
+  try {
+    const founders = await prisma.founder.findMany({ orderBy: { order: "asc" } });
+    return res.json({ success: true, data: founders });
+  } catch {
+    return res.status(500).json({ message: "Founder tidak dapat dimuat" });
+  }
+});
 
 // Tambah endpoint GET by slug
 router.get("/:slug", async (req, res) => {
@@ -23,15 +36,17 @@ router.get("/:slug", async (req, res) => {
     // Coba cari by slug dulu, kalau tidak ketemu coba by id
     const founder = await prisma.founder.findFirst({
       where: {
+        isActive: true,
         OR: [
           { slug: req.params.slug },
           { id: req.params.slug },
         ],
       },
+      select: publicFounderSelect,
     });
 
     if (!founder) return res.status(404).json({ message: "Founder tidak ditemukan" });
-    res.json({ success: true, data: founder });
+    res.json({ success: true, data: publicProfile(founder) });
   } catch {
     res.status(500).json({ message: "Server error" });
   }
